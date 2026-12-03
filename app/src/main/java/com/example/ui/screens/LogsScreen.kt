@@ -23,7 +23,7 @@ fun LogsScreen() {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("[INFO] YT AutoPilot 2 initialized successfully.", style = MaterialTheme.typography.bodyMedium)
+                        Text("[INFO] Toon Pilot initialized successfully.", style = MaterialTheme.typography.bodyMedium)
                         Text("[INFO] Room Database ready with channelId partitioning.", style = MaterialTheme.typography.bodySmall)
                     }
                 }

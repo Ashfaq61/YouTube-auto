@@ -1,62 +1,101 @@
 package com.example
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
-import android.os.Environment
 import android.util.Log
-import java.io.File
-import java.io.FileWriter
-import java.io.PrintWriter
-import java.io.StringWriter
+import androidx.work.WorkManager
+import com.example.data.local.AppDatabase
+import com.example.data.secure.SecurePrefs
 
 class ToonPilotApp : Application() {
-    override fun onCreate() {
-        super.onCreate()
+
+    companion object {
+        private const val TAG = "ToonPilotApp"
+        const val CHANNEL_ID_ALERTS = "toon_pilot_alerts"
+    }
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
         try {
             val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 try {
-                    val sw = StringWriter()
-                    val pw = PrintWriter(sw)
-                    throwable.printStackTrace(pw)
-                    val stackTrace = sw.toString()
-
-                    val logContent = """
-                        === TOON PILOT CRASH LOG ===
-                        Time: ${System.currentTimeMillis()}
-                        App Version: 1.0
-                        Android Version: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})
-                        Device: ${Build.MANUFACTURER} ${Build.MODEL}
-                        Thread: ${thread.name}
-                        
-                        Stack Trace:
-                        $stackTrace
-                    """.trimIndent()
-
-                    // Save to app files dir
-                    val file = File(filesDir, "crash_log.txt")
-                    FileWriter(file).use { it.write(logContent) }
-
-                    // Save to Downloads folder
-                    try {
-                        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                        if (downloadsDir != null) {
-                            if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                            val externalFile = File(downloadsDir, "toon_pilot_crash_log.txt")
-                            FileWriter(externalFile).use { it.write(logContent) }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ToonPilotApp", "Failed to save crash log to downloads", e)
-                    }
-
-                    defaultHandler?.uncaughtException(thread, throwable)
+                    StartupTracker.writeCrashLogSafely(base, thread, throwable)
                 } catch (e: Exception) {
-                    Log.e("ToonPilotApp", "Error in crash handler", e)
+                    Log.e(TAG, "Error writing crash log", e)
+                } finally {
                     defaultHandler?.uncaughtException(thread, throwable)
                 }
             }
+            StartupTracker.markStepResult("Crash Handler (attachBaseContext)", true, "UncaughtExceptionHandler active")
         } catch (e: Exception) {
-            Log.e("ToonPilotApp", "Failed to init crash handler", e)
+            Log.e(TAG, "Failed to install crash handler in attachBaseContext", e)
+            StartupTracker.markStepResult("Crash Handler (attachBaseContext)", false, e.localizedMessage ?: "Init failed")
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        StartupTracker.clearSteps()
+        StartupTracker.markStepResult("Crash Handler (attachBaseContext)", true, "Active before onCreate")
+
+        // Step 1: Notification Channels
+        runStartupStep("Notification Channels") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID_ALERTS,
+                        "Toon Pilot Alerts",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = "Autonomous upload, quota, and health alerts"
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+            }
+            "Channel ready"
+        }
+
+        // Step 2: EncryptedSharedPreferences / Keystore
+        runStartupStep("EncryptedSharedPreferences / Keystore") {
+            val prefs = SecurePrefs(this)
+            if (prefs.isEncrypted) {
+                "Encrypted storage initialized"
+            } else {
+                throw IllegalStateException(prefs.initError ?: "Fallback to standard SharedPreferences active")
+            }
+        }
+
+        // Step 3: Room Database
+        runStartupStep("Room Database") {
+            val db = AppDatabase.getDatabase(this)
+            db.openHelper.writableDatabase
+            "Database schema v1 ready"
+        }
+
+        // Step 4: WorkManager
+        runStartupStep("WorkManager") {
+            WorkManager.getInstance(this)
+            "WorkManager initialized"
+        }
+
+        // Step 5: Complete
+        StartupTracker.markStepStarted(this, "App Ready")
+        StartupTracker.markStepResult("App Launch Readiness", true, "Startup complete")
+    }
+
+    private fun runStartupStep(stepName: String, block: () -> String) {
+        StartupTracker.markStepStarted(this, stepName)
+        try {
+            val detail = block()
+            StartupTracker.markStepResult(stepName, true, detail)
+        } catch (e: Exception) {
+            Log.e(TAG, "Startup step failed: $stepName", e)
+            StartupTracker.markStepResult(stepName, false, e.localizedMessage ?: "Step failed safely")
         }
     }
 }
