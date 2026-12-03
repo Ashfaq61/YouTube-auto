@@ -1,0 +1,6 @@
+{
+  "name": "YT AutoPilot 2",
+  "description": "Autonomous Urdu 2D-Cartoon YouTube Agent",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
