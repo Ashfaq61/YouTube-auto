@@ -1,16 +1,24 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -20,12 +28,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.secure.SecurePrefs
 import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.viewmodel.AgentsViewModel
-import com.example.ui.viewmodel.ChannelViewModel
-import com.example.ui.viewmodel.CouncilViewModel
-import com.example.ui.viewmodel.ProductionViewModel
-import com.example.ui.viewmodel.ResearchViewModel
-import com.example.ui.viewmodel.SchedulerViewModel
+import com.example.ui.viewmodel.*
+import java.io.File
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Dashboard : Screen("dashboard", "Dashboard", Icons.Default.Home)
@@ -50,11 +54,112 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val securePrefs = SecurePrefs(applicationContext)
+        try {
+            val securePrefs = SecurePrefs(applicationContext)
+            val crashFile = File(filesDir, "crash_log.txt")
+            val initialCrashLog = if (crashFile.exists()) crashFile.readText() else null
 
-        setContent {
-            MyApplicationTheme {
-                MainAppContent(channelViewModel, researchViewModel, councilViewModel, agentsViewModel, productionViewModel, schedulerViewModel, securePrefs)
+            setContent {
+                MyApplicationTheme {
+                    var crashLog by remember { mutableStateOf(initialCrashLog) }
+                    val context = LocalContext.current
+
+                    if (crashLog != null) {
+                        CrashErrorScreen(
+                            logText = crashLog ?: "",
+                            onCopy = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clip = ClipData.newPlainText("Toon Pilot Crash Log", crashLog)
+                                clipboard.setPrimaryClip(clip)
+                                Toast.makeText(context, "لاگ کاپی ہو گیا!", Toast.LENGTH_SHORT).show()
+                            },
+                            onShare = {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Toon Pilot Crash Log")
+                                    putExtra(Intent.EXTRA_TEXT, crashLog)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "شیئر کریں"))
+                            },
+                            onSafeMode = {
+                                try {
+                                    crashFile.delete()
+                                } catch (_: Exception) {}
+                                crashLog = null
+                            }
+                        )
+                    } else {
+                        MainAppContent(
+                            channelViewModel,
+                            researchViewModel,
+                            councilViewModel,
+                            agentsViewModel,
+                            productionViewModel,
+                            schedulerViewModel,
+                            securePrefs
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            setContent {
+                MyApplicationTheme {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.errorContainer) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("ایپ کے آغاز میں خرابی (Startup Crash)", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(e.localizedMessage ?: "Unknown startup error", color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CrashErrorScreen(logText: String, onCopy: () -> Unit, onShare: () -> Unit, onSafeMode: () -> Unit) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.errorContainer) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("🚨 ٹوون پائلٹ میں خرابی واقع ہوئی (Crash Detected)", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text("پچھلی بار ایپ کرش ہو گئی تھی۔ درج ذیل لاگ چیک کریں:", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+
+            Card(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                LazyColumn(modifier = Modifier.padding(12.dp)) {
+                    item {
+                        Text(logText, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(onClick = onCopy, modifier = Modifier.weight(1f)) {
+                    Text("کاپی کریں")
+                }
+                Button(onClick = onShare, modifier = Modifier.weight(1f)) {
+                    Text("شیئر کریں")
+                }
+            }
+
+            Button(
+                onClick = onSafeMode,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text("سیف موڈ میں کھولیں (Dismiss & Launch)")
             }
         }
     }
@@ -87,6 +192,9 @@ fun MainAppContent(
     val channels by channelViewModel.channels.collectAsState(initial = emptyList())
 
     Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("Toon Pilot") })
+        },
         bottomBar = {
             NavigationBar {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()

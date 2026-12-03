@@ -27,7 +27,7 @@ fun DashboardScreen(channels: List<ChannelEntity>) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("YT AutoPilot 2 - CEO Brain", style = MaterialTheme.typography.titleLarge)
+                    Text("Toon Pilot - CEO Brain", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Autonomous Urdu 2D-Cartoon Channel Manager", style = MaterialTheme.typography.bodyMedium)
                 }
