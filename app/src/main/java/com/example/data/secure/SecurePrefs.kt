@@ -5,6 +5,62 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class ApiProvider(
+    val id: String,
+    val displayName: String,
+    val isAiProvider: Boolean = true
+) {
+    GEMINI("gemini", "Gemini"),
+    OPENROUTER("openrouter", "OpenRouter"),
+    GROQ("groq", "Groq"),
+    DEEPSEEK("deepseek", "DeepSeek"),
+    MISTRAL("mistral", "Mistral"),
+    YOUTUBE("youtube", "YouTube Data API", isAiProvider = false),
+    CUSTOM("custom", "Custom OpenAI-Compatible");
+
+    companion object {
+        fun fromId(id: String): ApiProvider? = entries.find { it.id == id }
+    }
+}
+
+data class ApiKeyEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val provider: String,
+    val label: String,
+    val key: String,
+    val enabled: Boolean = true,
+    val status: String = STATUS_UNTESTED,
+    val cooldownUntilMillis: Long = 0L,
+    val baseUrl: String = "",
+    val modelName: String = "",
+    val lastCheckedAt: Long = 0L,
+    val lastError: String = ""
+) {
+    fun isInCooldown(now: Long = System.currentTimeMillis()): Boolean {
+        return status == STATUS_COOLDOWN && cooldownUntilMillis > now
+    }
+
+    fun remainingCooldownMinutes(now: Long = System.currentTimeMillis()): Long {
+        val diff = cooldownUntilMillis - now
+        return if (diff > 0L) ((diff + 59_999L) / 60_000L) else 0L
+    }
+
+    fun isUsable(now: Long = System.currentTimeMillis()): Boolean {
+        return enabled && key.isNotBlank() && status != STATUS_INVALID && !isInCooldown(now)
+    }
+
+    companion object {
+        const val STATUS_UNTESTED = "Untested"
+        const val STATUS_OK = "OK"
+        const val STATUS_COOLDOWN = "Cooldown"
+        const val STATUS_INVALID = "Invalid"
+        const val STATUS_QUOTA = "Quota"
+    }
+}
 
 class SecurePrefs(context: Context) {
     var isEncrypted: Boolean = false
@@ -13,6 +69,10 @@ class SecurePrefs(context: Context) {
         private set
 
     private val sharedPreferences: SharedPreferences = createPrefsSafely(context.applicationContext)
+
+    init {
+        migrateLegacyKeysIfNeeded()
+    }
 
     private fun createPrefsSafely(context: Context): SharedPreferences {
         return try {
@@ -30,10 +90,38 @@ class SecurePrefs(context: Context) {
             isEncrypted = true
             encrypted
         } catch (e: Exception) {
-            Log.e("SecurePrefs", "EncryptedSharedPreferences init failed, falling back to standard SharedPreferences", e)
+            Log.e(TAG, "EncryptedSharedPreferences init failed, falling back to standard SharedPreferences", e)
             isEncrypted = false
             initError = e.localizedMessage ?: "Keystore unavailable"
             context.getSharedPreferences("toon_pilot_fallback_prefs", Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun migrateLegacyKeysIfNeeded() {
+        try {
+            if (sharedPreferences.getBoolean(KEY_MIGRATED_MULTI_V1, false)) return
+
+            ApiProvider.entries.forEach { provider ->
+                val legacyKey = sharedPreferences.getString("api_key_${provider.id}", null)?.trim().orEmpty()
+                if (legacyKey.isNotEmpty()) {
+                    val existing = getKeysForProvider(provider.id)
+                    if (existing.none { it.key == legacyKey }) {
+                        addKey(
+                            ApiKeyEntry(
+                                provider = provider.id,
+                                label = "Migrated Default",
+                                key = legacyKey,
+                                enabled = true,
+                                status = ApiKeyEntry.STATUS_UNTESTED
+                            )
+                        )
+                    }
+                    sharedPreferences.edit().remove("api_key_${provider.id}").apply()
+                }
+            }
+            sharedPreferences.edit().putBoolean(KEY_MIGRATED_MULTI_V1, true).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Legacy key migration failed safely", e)
         }
     }
 
@@ -49,17 +137,271 @@ class SecurePrefs(context: Context) {
             try { sharedPreferences.edit().putLong("active_channel_id", value).apply() } catch (_: Exception) {}
         }
 
-    fun getApiKey(provider: String): String {
-        return try {
-            sharedPreferences.getString("api_key_$provider", "") ?: ""
+    var googleWebClientId: String
+        get() = try { sharedPreferences.getString("google_web_client_id", "")?.trim().orEmpty() } catch (_: Exception) { "" }
+        set(value) {
+            try {
+                sharedPreferences.edit().putString("google_web_client_id", value.trim()).apply()
+            } catch (_: Exception) {}
+        }
+
+    var flagSecureEnabled: Boolean
+        get() = try { sharedPreferences.getBoolean("flag_secure_enabled", true) } catch (_: Exception) { true }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("flag_secure_enabled", value).apply() } catch (_: Exception) {}
+        }
+
+    var excludeSecretsOnExport: Boolean
+        get() = try { sharedPreferences.getBoolean("exclude_secrets_on_export", true) } catch (_: Exception) { true }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("exclude_secrets_on_export", value).apply() } catch (_: Exception) {}
+        }
+
+    var geminiRotationMode: String
+        get() = try {
+            sharedPreferences.getString("gemini_rotation_mode", ROTATION_ROUND_ROBIN) ?: ROTATION_ROUND_ROBIN
         } catch (_: Exception) {
-            ""
+            ROTATION_ROUND_ROBIN
+        }
+        set(value) {
+            try { sharedPreferences.edit().putString("gemini_rotation_mode", value).apply() } catch (_: Exception) {}
+        }
+
+    fun getProviderOrder(): List<String> {
+        val defaultOrder = ApiProvider.entries.filter { it.isAiProvider }.map { it.id }
+        return try {
+            val raw = sharedPreferences.getString("provider_fallback_order", null)
+            if (raw.isNullOrBlank()) {
+                defaultOrder
+            } else {
+                val parsed = raw.split(",").filter { it.isNotBlank() && ApiProvider.fromId(it)?.isAiProvider == true }
+                val missing = defaultOrder.filter { it !in parsed }
+                parsed + missing
+            }
+        } catch (_: Exception) {
+            defaultOrder
         }
     }
 
-    fun setApiKey(provider: String, key: String) {
+    fun setProviderOrder(order: List<String>) {
         try {
-            sharedPreferences.edit().putString("api_key_$provider", key).apply()
+            sharedPreferences.edit().putString("provider_fallback_order", order.joinToString(",")).apply()
         } catch (_: Exception) {}
+    }
+
+    fun getKeysForProvider(providerId: String): List<ApiKeyEntry> {
+        return try {
+            val rawJson = sharedPreferences.getString("keys_$providerId", null) ?: return emptyList()
+            val array = JSONArray(rawJson)
+            val now = System.currentTimeMillis()
+            val list = mutableListOf<ApiKeyEntry>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val cooldownUntil = obj.optLong("cooldownUntilMillis", 0L)
+                var status = obj.optString("status", ApiKeyEntry.STATUS_UNTESTED)
+                if (status == ApiKeyEntry.STATUS_COOLDOWN && cooldownUntil <= now) {
+                    status = ApiKeyEntry.STATUS_UNTESTED
+                }
+                list.add(
+                    ApiKeyEntry(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        provider = obj.optString("provider", providerId),
+                        label = obj.optString("label", "Key ${i + 1}"),
+                        key = obj.optString("key", "").trim(),
+                        enabled = obj.optBoolean("enabled", true),
+                        status = status,
+                        cooldownUntilMillis = cooldownUntil,
+                        baseUrl = obj.optString("baseUrl", "").trim(),
+                        modelName = obj.optString("modelName", "").trim(),
+                        lastCheckedAt = obj.optLong("lastCheckedAt", 0L),
+                        lastError = obj.optString("lastError", "")
+                    )
+                )
+            }
+            list
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read keys for $providerId", e)
+            emptyList()
+        }
+    }
+
+    private fun saveKeysForProvider(providerId: String, keys: List<ApiKeyEntry>) {
+        try {
+            val array = JSONArray()
+            keys.forEach { entry ->
+                val obj = JSONObject().apply {
+                    put("id", entry.id)
+                    put("provider", entry.provider)
+                    put("label", entry.label.trim())
+                    put("key", entry.key.trim())
+                    put("enabled", entry.enabled)
+                    put("status", entry.status)
+                    put("cooldownUntilMillis", entry.cooldownUntilMillis)
+                    put("baseUrl", entry.baseUrl.trim())
+                    put("modelName", entry.modelName.trim())
+                    put("lastCheckedAt", entry.lastCheckedAt)
+                    put("lastError", entry.lastError)
+                }
+                array.put(obj)
+            }
+            sharedPreferences.edit().putString("keys_$providerId", array.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save keys for $providerId", e)
+        }
+    }
+
+    fun addKey(entry: ApiKeyEntry) {
+        val clean = entry.copy(
+            label = entry.label.trim().ifBlank { "Key" },
+            key = entry.key.trim(),
+            baseUrl = entry.baseUrl.trim(),
+            modelName = entry.modelName.trim()
+        )
+        val current = getKeysForProvider(clean.provider).toMutableList()
+        current.add(clean)
+        saveKeysForProvider(clean.provider, current)
+    }
+
+    fun updateKey(entry: ApiKeyEntry) {
+        val current = getKeysForProvider(entry.provider).toMutableList()
+        val idx = current.indexOfFirst { it.id == entry.id }
+        if (idx != -1) {
+            current[idx] = entry.copy(
+                label = entry.label.trim(),
+                key = entry.key.trim(),
+                baseUrl = entry.baseUrl.trim(),
+                modelName = entry.modelName.trim()
+            )
+            saveKeysForProvider(entry.provider, current)
+        }
+    }
+
+    fun deleteKey(providerId: String, keyId: String) {
+        val updated = getKeysForProvider(providerId).filterNot { it.id == keyId }
+        saveKeysForProvider(providerId, updated)
+    }
+
+    fun getAllKeys(): List<ApiKeyEntry> {
+        return ApiProvider.entries.flatMap { getKeysForProvider(it.id) }
+    }
+
+    fun getNextActiveKey(providerId: String): ApiKeyEntry? {
+        val now = System.currentTimeMillis()
+        val usable = getKeysForProvider(providerId).filter { it.isUsable(now) }
+        if (usable.isEmpty()) return null
+
+        if (providerId == ApiProvider.GEMINI.id && geminiRotationMode == ROTATION_FIRST_WORKING) {
+            return usable.firstOrNull { it.status == ApiProvider.let { ApiKeyEntry.STATUS_OK } } ?: usable.first()
+        }
+
+        // Round-robin rotation across usable keys
+        val idxKey = "rr_index_$providerId"
+        val currentIndex = try { sharedPreferences.getInt(idxKey, 0) } catch (_: Exception) { 0 }
+        val selected = usable[currentIndex % usable.size]
+        try {
+            sharedPreferences.edit().putInt(idxKey, (currentIndex + 1) % usable.size).apply()
+        } catch (_: Exception) {}
+        return selected
+    }
+
+    fun reportKeyResult(
+        providerId: String,
+        keyId: String,
+        status: String,
+        errorMessage: String = ""
+    ) {
+        val current = getKeysForProvider(providerId).toMutableList()
+        val idx = current.indexOfFirst { it.id == keyId }
+        if (idx != -1) {
+            val now = System.currentTimeMillis()
+            val cooldownUntil = if (status == ApiKeyEntry.STATUS_COOLDOWN || status == ApiKeyEntry.STATUS_QUOTA) {
+                now + COOLDOWN_15_MIN_MS
+            } else {
+                0L
+            }
+            val effectiveStatus = if (status == ApiKeyEntry.STATUS_QUOTA && providerId == ApiProvider.GEMINI.id) {
+                ApiKeyEntry.STATUS_COOLDOWN
+            } else {
+                status
+            }
+            current[idx] = current[idx].copy(
+                status = effectiveStatus,
+                cooldownUntilMillis = cooldownUntil,
+                lastCheckedAt = now,
+                lastError = errorMessage
+            )
+            saveKeysForProvider(providerId, current)
+        }
+    }
+
+    /** Backwards-compatible accessor returning the next active rotated key for a provider. */
+    fun getApiKey(provider: String): String {
+        return getNextActiveKey(provider)?.key ?: ""
+    }
+
+    /** Backwards-compatible setter creating/updating a default key entry. */
+    fun setApiKey(provider: String, key: String) {
+        val trimmed = key.trim()
+        val current = getKeysForProvider(provider)
+        if (trimmed.isEmpty()) return
+        if (current.isEmpty()) {
+            addKey(ApiKeyEntry(provider = provider, label = "Default", key = trimmed))
+        } else {
+            updateKey(current.first().copy(key = trimmed))
+        }
+    }
+
+    fun getBrokenProvidersWarning(): List<String> {
+        val now = System.currentTimeMillis()
+        val warnings = mutableListOf<String>()
+        ApiProvider.entries.forEach { provider ->
+            val keys = getKeysForProvider(provider.id)
+            if (keys.isNotEmpty() && keys.none { it.isUsable(now) }) {
+                warnings.add(provider.displayName)
+            }
+        }
+        return warnings
+    }
+
+    fun redactSecrets(input: String): String {
+        var result = input
+        try {
+            getAllKeys().forEach { entry ->
+                if (entry.key.length > 6) {
+                    result = result.replace(entry.key, maskKey(entry.key))
+                }
+            }
+            result = result
+                .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "AIza••••REDACTED")
+                .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
+                .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
+                .replace(Regex("Bearer\\s+[0-9A-Za-z._-]{12,}"), "Bearer ••••REDACTED")
+        } catch (_: Exception) {}
+        return result
+    }
+
+    companion object {
+        private const val TAG = "SecurePrefs"
+        private const val KEY_MIGRATED_MULTI_V1 = "migrated_multi_keys_v1"
+        const val COOLDOWN_15_MIN_MS = 15 * 60 * 1000L
+        const val ROTATION_ROUND_ROBIN = "round_robin"
+        const val ROTATION_FIRST_WORKING = "first_working"
+
+        fun validateWebClientId(clientId: String): String? {
+            val trimmed = clientId.trim()
+            return when {
+                trimmed.isEmpty() -> "Client ID missing"
+                !trimmed.endsWith(".apps.googleusercontent.com") -> "Format galat"
+                else -> null
+            }
+        }
+
+        fun maskKey(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            if (trimmed.length <= 4) return "••••"
+            val prefixLen = minOf(6, trimmed.length - 4)
+            return "${trimmed.take(prefixLen)}••••${trimmed.takeLast(4)}"
+        }
     }
 }

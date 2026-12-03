@@ -10,10 +10,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ChannelEntity
+import com.example.data.secure.SecurePrefs
 
 @Composable
-fun DashboardScreen(channels: List<ChannelEntity>) {
+fun DashboardScreen(
+    channels: List<ChannelEntity>,
+    securePrefs: SecurePrefs? = null,
+    onOpenSettings: () -> Unit = {}
+) {
     val activeChannel = channels.firstOrNull()
+    val brokenProviders = remember(securePrefs) {
+        securePrefs?.getBrokenProvidersWarning().orEmpty()
+    }
+    val hasAnyKey = remember(securePrefs) {
+        securePrefs?.getAllKeys()?.any { it.isUsable() } ?: true
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -30,6 +41,43 @@ fun DashboardScreen(channels: List<ChannelEntity>) {
                     Text("Toon Pilot - CEO Brain", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Autonomous Urdu 2D-Cartoon Channel Manager", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        if (brokenProviders.isNotEmpty() || !hasAnyKey) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "⚠️ Key Health Warning",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = if (brokenProviders.isNotEmpty()) {
+                                    "کوئی فعال key کام نہیں کر رہی: ${brokenProviders.joinToString(", ")}"
+                                } else {
+                                    "کوئی API key سیٹ نہیں ہے؛ Settings میں key شامل کریں۔"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        TextButton(onClick = onOpenSettings) {
+                            Text("Settings")
+                        }
+                    }
                 }
             }
         }

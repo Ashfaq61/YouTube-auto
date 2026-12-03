@@ -87,7 +87,7 @@ object StartupTracker {
 
             val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
 
-            val logContent = buildString {
+            val rawLogContent = buildString {
                 appendLine("=== TOON PILOT CRASH LOG ===")
                 appendLine("Time: $timestamp")
                 appendLine("App Version: $appVersion")
@@ -98,6 +98,14 @@ object StartupTracker {
                 appendLine()
                 appendLine("Stack Trace:")
                 appendLine(stackTrace)
+            }
+            val logContent = try {
+                com.example.data.secure.SecurePrefs(context).redactSecrets(rawLogContent)
+            } catch (_: Exception) {
+                rawLogContent
+                    .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "AIza••••REDACTED")
+                    .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
+                    .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
             }
 
             // 1. Write to app internal filesDir/crash_log.txt

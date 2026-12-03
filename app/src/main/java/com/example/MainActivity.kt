@@ -413,7 +413,13 @@ fun MainAppContent(
             startDestination = Screen.Dashboard.route,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(Screen.Dashboard.route) { DashboardScreen(channels) }
+            composable(Screen.Dashboard.route) {
+                DashboardScreen(
+                    channels = channels,
+                    securePrefs = securePrefs,
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) }
+                )
+            }
             composable(Screen.Channels.route) { ChannelsScreen(channelViewModel) }
             composable(Screen.Research.route) { ResearchScreen(researchViewModel) }
             composable(Screen.Production.route) { ProductionScreen(productionViewModel) }

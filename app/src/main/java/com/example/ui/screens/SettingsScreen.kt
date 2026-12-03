@@ -1,22 +1,77 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.data.secure.SecurePrefs
+import com.example.data.secure.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(securePrefs: SecurePrefs) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var globalKillSwitch by remember { mutableStateOf(securePrefs.globalKillSwitch) }
-    var openRouterKey by remember { mutableStateOf(securePrefs.getApiKey("openrouter")) }
-    var youtubeApiKey by remember { mutableStateOf(securePrefs.getApiKey("youtube")) }
+    var flagSecureEnabled by remember { mutableStateOf(securePrefs.flagSecureEnabled) }
+    var excludeSecretsOnExport by remember { mutableStateOf(securePrefs.excludeSecretsOnExport) }
+
+    // Google Web Client ID & Sign-In test
+    var webClientId by remember { mutableStateOf(securePrefs.googleWebClientId) }
+    val webClientIdError = SecurePrefs.validateWebClientId(webClientId)
+    var isTestingSignIn by remember { mutableStateOf(false) }
+    var signInResult by remember { mutableStateOf<SignInTestResult?>(null) }
+
+    // Provider order & Gemini rotation
+    var providerOrder by remember { mutableStateOf(securePrefs.getProviderOrder()) }
+    var geminiRotationMode by remember { mutableStateOf(securePrefs.geminiRotationMode) }
+
+    // Keys per provider state
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    val keysByProvider = remember(refreshTrigger) {
+        ApiProvider.entries.associate { it.id to securePrefs.getKeysForProvider(it.id) }
+    }
+
+    // Track revealed keys by keyId
+    val revealedKeys = remember { mutableStateMapOf<String, Boolean>() }
+
+    // Test all keys state
+    var isTestingAll by remember { mutableStateOf(false) }
+    var allTestResults by remember { mutableStateOf<List<KeyTestResult>>(emptyList()) }
+    var singleTestMessage by remember { mutableStateOf<String?>(null) }
+
+    // Add Key Dialog state
+    var addKeyProvider by remember { mutableStateOf<ApiProvider?>(null) }
+    var newKeyLabel by remember { mutableStateOf("") }
+    var newKeyValue by remember { mutableStateOf("") }
+    var newCustomBaseUrl by remember { mutableStateOf("https://api.openai.com/v1") }
+    var newCustomModel by remember { mutableStateOf("gpt-4o-mini") }
+
+    // Apply FLAG_SECURE when SettingsScreen is open and flagSecureEnabled is true
+    DisposableEffect(flagSecureEnabled) {
+        val window = (context as? Activity)?.window
+        if (flagSecureEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Settings & Keys (سیٹنگز)") }) }
+        topBar = { TopAppBar(title = { Text("Settings & Keys (سیٹنگز اور کلیدیں)") }) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -25,6 +80,7 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 1. Storage Security Status & Safety Switches
             item {
                 Card(
                     colors = CardDefaults.cardColors(
@@ -39,9 +95,9 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = if (securePrefs.isEncrypted) {
-                                "Secure Storage: Encrypted (AES-256)"
+                                "Key Safety: EncryptedSharedPreferences (AES-256) Active"
                             } else {
-                                "Secure Storage: Fallback Mode (Keystore Warning)"
+                                "Key Safety: Fallback Mode (Keystore Warning)"
                             },
                             style = MaterialTheme.typography.titleSmall
                         )
@@ -55,12 +111,18 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
 
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Safety & Privacy Controls (حفاظتی سیٹنگز)", style = MaterialTheme.typography.titleMedium)
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Global Kill Switch (ہنگامی بندش)", style = MaterialTheme.typography.titleMedium)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Global Kill Switch (ہنگامی بندش)", style = MaterialTheme.typography.bodyLarge)
+                                Text("تمام خودکار اپلوڈ اور ایجنٹس فوراً بند کریں", style = MaterialTheme.typography.bodySmall)
+                            }
                             Switch(
                                 checked = globalKillSwitch,
                                 onCheckedChange = {
@@ -69,53 +131,450 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                                 }
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Stops all autonomous publishing and AI agent loops instantly.", style = MaterialTheme.typography.bodySmall)
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Screenshot Block (FLAG_SECURE)", style = MaterialTheme.typography.bodyLarge)
+                                Text("سیٹنگز اسکرین کا اسکرین شاٹ کالا آئے گا", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = flagSecureEnabled,
+                                onCheckedChange = {
+                                    flagSecureEnabled = it
+                                    securePrefs.flagSecureEnabled = it
+                                }
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Exclude Secrets on Export", style = MaterialTheme.typography.bodyLarge)
+                                Text("بیک اپ/ایکسپورٹ اور لاگز میں API keys شامل نہ کریں", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = excludeSecretsOnExport,
+                                onCheckedChange = {
+                                    excludeSecretsOnExport = it
+                                    securePrefs.excludeSecretsOnExport = it
+                                }
+                            )
+                        }
                     }
                 }
             }
 
+            // 2. YouTube / Google Sign-In Fields
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("API Keys (Encrypted)", style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("YouTube / Google Sign-In", style = MaterialTheme.typography.titleMedium)
 
-                        OutlinedTextField(
-                            value = openRouterKey,
-                            onValueChange = {
-                                openRouterKey = it
-                                securePrefs.setApiKey("openrouter", it)
-                            },
-                            label = { Text("OpenRouter API Key") },
-                            supportingText = {
-                                if (openRouterKey.isBlank()) {
-                                    Text("Key missing (کلید موجود نہیں)", color = MaterialTheme.colorScheme.error)
-                                } else {
-                                    Text("Key configured")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "نوٹ: اینڈرائیڈ کلائنٹ کے لیے الگ فیلڈ کی ضرورت نہیں، وہ پیکیج نیم اور SHA1 سے خودکار کام کرتا ہے۔ نیچے صرف Web Client ID درج کریں۔",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
 
                         OutlinedTextField(
-                            value = youtubeApiKey,
-                            onValueChange = {
-                                youtubeApiKey = it
-                                securePrefs.setApiKey("youtube", it)
+                            value = webClientId,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").replace("\r", "").trim()
+                                webClientId = clean
+                                securePrefs.googleWebClientId = clean
                             },
-                            label = { Text("YouTube Data API Key") },
+                            label = { Text("Google Web Client ID (serverClientId)") },
+                            placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                            isError = webClientIdError != null,
                             supportingText = {
-                                if (youtubeApiKey.isBlank()) {
-                                    Text("Key missing (کلید موجود نہیں)", color = MaterialTheme.colorScheme.error)
+                                if (webClientIdError != null) {
+                                    Text(webClientIdError, color = MaterialTheme.colorScheme.error)
                                 } else {
-                                    Text("Key configured")
+                                    Text("Valid Web Client ID")
                                 }
                             },
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isTestingSignIn = true
+                                    signInResult = KeyHealthTester.testGoogleSignIn(context, webClientId)
+                                    isTestingSignIn = false
+                                }
+                            },
+                            enabled = !isTestingSignIn,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isTestingSignIn) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text("Test sign-in (سائن ان ٹیسٹ کریں)")
+                        }
+
+                        signInResult?.let { result ->
+                            Text(
+                                text = result.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (result.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
+
+            // 3. Key Health ("Test all keys")
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Key Health Monitor (کلیدوں کی جانچ)", style = MaterialTheme.typography.titleMedium)
+
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isTestingAll = true
+                                    val allKeys = securePrefs.getAllKeys().filter { it.enabled }
+                                    val results = mutableListOf<KeyTestResult>()
+                                    for (entry in allKeys) {
+                                        val res = KeyHealthTester.testKey(entry)
+                                        securePrefs.reportKeyResult(entry.provider, entry.id, res.status, res.detail)
+                                        results.add(res)
+                                    }
+                                    allTestResults = results
+                                    refreshTrigger++
+                                    isTestingAll = false
+                                }
+                            },
+                            enabled = !isTestingAll,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isTestingAll) "Testing Keys..." else "Test all keys (سب کلیدیں ٹیسٹ کریں)")
+                        }
+
+                        singleTestMessage?.let { msg ->
+                            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+
+                        if (allTestResults.isNotEmpty()) {
+                            HorizontalDivider()
+                            allTestResults.forEach { r ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("${r.provider.uppercase()} (${r.label}: ${r.maskedKey})", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "${r.status} - ${r.detail}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (r.status == ApiKeyEntry.STATUS_OK) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Provider Fallback Order
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("AI Provider Fallback Order (ترتیب)", style = MaterialTheme.typography.titleMedium)
+                        Text("اگر ایک پرووائیڈر ناکام ہو تو اگلے پرووائیڈر پر منتقل ہوگا:", style = MaterialTheme.typography.bodySmall)
+
+                        providerOrder.forEachIndexed { index, providerId ->
+                            val providerName = ApiProvider.fromId(providerId)?.displayName ?: providerId
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("${index + 1}. $providerName", style = MaterialTheme.typography.bodyMedium)
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            if (index > 0) {
+                                                val updated = providerOrder.toMutableList()
+                                                val item = updated.removeAt(index)
+                                                updated.add(index - 1, item)
+                                                providerOrder = updated
+                                                securePrefs.setProviderOrder(updated)
+                                            }
+                                        },
+                                        enabled = index > 0
+                                    ) {
+                                        Icon(Icons.Default.ArrowUpward, contentDescription = "Move Up")
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (index < providerOrder.lastIndex) {
+                                                val updated = providerOrder.toMutableList()
+                                                val item = updated.removeAt(index)
+                                                updated.add(index + 1, item)
+                                                providerOrder = updated
+                                                securePrefs.setProviderOrder(updated)
+                                            }
+                                        },
+                                        enabled = index < providerOrder.lastIndex
+                                    ) {
+                                        Icon(Icons.Default.ArrowDownward, contentDescription = "Move Down")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Multiple API Keys per Provider
+            items(ApiProvider.entries) { provider ->
+                val keys = keysByProvider[provider.id].orEmpty()
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(provider.displayName, style = MaterialTheme.typography.titleMedium)
+                                if (provider == ApiProvider.YOUTUBE) {
+                                    Text(
+                                        "نوٹ: صرف Read/Search کے لیے؛ اپلوڈ OAuth سے ہوتا ہے",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    newKeyLabel = "${provider.displayName} #${keys.size + 1}"
+                                    newKeyValue = ""
+                                    addKeyProvider = provider
+                                }
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Add key")
+                            }
+                        }
+
+                        if (provider == ApiProvider.GEMINI) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Rotation:", style = MaterialTheme.typography.bodySmall)
+                                FilterChip(
+                                    selected = geminiRotationMode == SecurePrefs.ROTATION_ROUND_ROBIN,
+                                    onClick = {
+                                        geminiRotationMode = SecurePrefs.ROTATION_ROUND_ROBIN
+                                        securePrefs.geminiRotationMode = SecurePrefs.ROTATION_ROUND_ROBIN
+                                    },
+                                    label = { Text("Round-Robin") }
+                                )
+                                FilterChip(
+                                    selected = geminiRotationMode == SecurePrefs.ROTATION_FIRST_WORKING,
+                                    onClick = {
+                                        geminiRotationMode = SecurePrefs.ROTATION_FIRST_WORKING
+                                        securePrefs.geminiRotationMode = SecurePrefs.ROTATION_FIRST_WORKING
+                                    },
+                                    label = { Text("First Working") }
+                                )
+                            }
+                            Text(
+                                "429/Quota پر خودکار اگلی key استعمال ہوگی اور ناکام key کو 15 منٹ cooldown ملے گا۔",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (keys.isEmpty()) {
+                            Text(
+                                "Key missing (کوئی کلید شامل نہیں)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            keys.forEach { entry ->
+                                val isRevealed = revealedKeys[entry.id] == true
+                                val displayKey = if (isRevealed) entry.key else SecurePrefs.maskKey(entry.key)
+                                val statusLabel = if (entry.isInCooldown()) {
+                                    "Cooldown (${entry.remainingCooldownMinutes()}m)"
+                                } else {
+                                    entry.status
+                                }
+
+                                Surface(
+                                    tonalElevation = 2.dp,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(entry.label, style = MaterialTheme.typography.titleSmall)
+                                                Text(displayKey, style = MaterialTheme.typography.bodySmall)
+                                                if (provider == ApiProvider.CUSTOM) {
+                                                    Text(
+                                                        "${entry.baseUrl} | ${entry.modelName}",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                }
+                                            }
+                                            Badge { Text(statusLabel) }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(6.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Switch(
+                                                    checked = entry.enabled,
+                                                    onCheckedChange = { enabled ->
+                                                        securePrefs.updateKey(entry.copy(enabled = enabled))
+                                                        refreshTrigger++
+                                                    }
+                                                )
+                                                IconButton(onClick = {
+                                                    revealedKeys[entry.id] = !isRevealed
+                                                }) {
+                                                    Icon(
+                                                        if (isRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = "Reveal/Hide Key"
+                                                    )
+                                                }
+                                            }
+
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            singleTestMessage = "Testing ${entry.label}..."
+                                                            val res = KeyHealthTester.testKey(entry)
+                                                            securePrefs.reportKeyResult(entry.provider, entry.id, res.status, res.detail)
+                                                            singleTestMessage = "${entry.label}: ${res.status} (${res.detail})"
+                                                            refreshTrigger++
+                                                        }
+                                                    }
+                                                ) {
+                                                    Text("Test")
+                                                }
+                                                IconButton(onClick = {
+                                                    securePrefs.deleteKey(entry.provider, entry.id)
+                                                    refreshTrigger++
+                                                }) {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = "Delete Key",
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Add Key Dialog
+        val targetProvider = addKeyProvider
+        if (targetProvider != null) {
+            AlertDialog(
+                onDismissRequest = { addKeyProvider = null },
+                title = { Text("Add ${targetProvider.displayName} Key") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = newKeyLabel,
+                            onValueChange = { newKeyLabel = it },
+                            label = { Text("Label (نام)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newKeyValue,
+                            onValueChange = { input ->
+                                newKeyValue = input.replace("\n", "").replace("\r", "").trim()
+                            },
+                            label = { Text("API Key") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (targetProvider == ApiProvider.CUSTOM) {
+                            OutlinedTextField(
+                                value = newCustomBaseUrl,
+                                onValueChange = { newCustomBaseUrl = it.trim() },
+                                label = { Text("Base URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newCustomModel,
+                                onValueChange = { newCustomModel = it.trim() },
+                                label = { Text("Model Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val cleanKey = newKeyValue.trim()
+                            if (cleanKey.isNotEmpty()) {
+                                securePrefs.addKey(
+                                    ApiKeyEntry(
+                                        provider = targetProvider.id,
+                                        label = newKeyLabel.trim().ifBlank { "Key" },
+                                        key = cleanKey,
+                                        baseUrl = if (targetProvider == ApiProvider.CUSTOM) newCustomBaseUrl.trim() else "",
+                                        modelName = if (targetProvider == ApiProvider.CUSTOM) newCustomModel.trim() else ""
+                                    )
+                                )
+                                refreshTrigger++
+                                addKeyProvider = null
+                            }
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { addKeyProvider = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
     }
 }
