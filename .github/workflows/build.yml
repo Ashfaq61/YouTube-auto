@@ -20,11 +20,27 @@ jobs:
         distribution: 'temurin'
         java-version: '17'
 
+    - name: Decode Debug Keystore
+      run: |
+        if [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
+          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > debug.keystore
+        else
+          echo "DEBUG_KEYSTORE_BASE64 secret is not set, skipping decode."
+        fi
+
+    - name: Print Debug Keystore SHA1
+      run: |
+        if [ -f "debug.keystore" ]; then
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android || true
+        else
+          echo "debug.keystore not found for keytool verification."
+        fi
+
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew || true
 
     - name: Build Debug APK
-      run: gradle assembleDebug
+      run: ./gradlew assembleDebug
 
     - name: Upload APK Artifact
       uses: actions/upload-artifact@v4
