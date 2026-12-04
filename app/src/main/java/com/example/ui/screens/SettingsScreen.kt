@@ -171,6 +171,48 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                                 }
                             )
                         }
+
+                        HorizontalDivider()
+
+                        var skillEngineEnabled by remember { mutableStateOf(securePrefs.isFeatureEnabled("feature_skill_engine", true)) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Feature Flag: Skill Engine", style = MaterialTheme.typography.bodyLarge)
+                                Text("ایجنٹس کے لیے SKILL.md پلگ ان سکلز فعال کریں", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = skillEngineEnabled,
+                                onCheckedChange = {
+                                    skillEngineEnabled = it
+                                    securePrefs.setFeatureEnabled("feature_skill_engine", it)
+                                }
+                            )
+                        }
+
+                        HorizontalDivider()
+
+                        var experimentLabEnabled by remember { mutableStateOf(securePrefs.isFeatureEnabled("feature_experiment_lab", true)) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Feature Flag: Experiment Lab", style = MaterialTheme.typography.bodyLarge)
+                                Text("Bandit A/B تجربات اور 70/30 مکس پالیسی فعال کریں", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(
+                                checked = experimentLabEnabled,
+                                onCheckedChange = {
+                                    experimentLabEnabled = it
+                                    securePrefs.setFeatureEnabled("feature_experiment_lab", it)
+                                }
+                            )
+                        }
                     }
                 }
             }

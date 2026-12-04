@@ -167,6 +167,20 @@ class SecurePrefs(context: Context) {
             try { sharedPreferences.edit().putString("gemini_rotation_mode", value).apply() } catch (_: Exception) {}
         }
 
+    var evergreenMixPercent: Int
+        get() = try { sharedPreferences.getInt("evergreen_mix_percent", 70).coerceIn(0, 100) } catch (_: Exception) { 70 }
+        set(value) {
+            try { sharedPreferences.edit().putInt("evergreen_mix_percent", value.coerceIn(0, 100)).apply() } catch (_: Exception) {}
+        }
+
+    fun isFeatureEnabled(flagKey: String, defaultValue: Boolean = true): Boolean {
+        return try { sharedPreferences.getBoolean(flagKey, defaultValue) } catch (_: Exception) { defaultValue }
+    }
+
+    fun setFeatureEnabled(flagKey: String, enabled: Boolean) {
+        try { sharedPreferences.edit().putBoolean(flagKey, enabled).apply() } catch (_: Exception) {}
+    }
+
     fun getProviderOrder(): List<String> {
         val defaultOrder = ApiProvider.entries.filter { it.isAiProvider }.map { it.id }
         return try {

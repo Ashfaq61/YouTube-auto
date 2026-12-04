@@ -50,6 +50,8 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Agents : Screen("agents", "Agents", Icons.Default.SmartToy)
     object Settings : Screen("settings", "Settings", Icons.Default.Settings)
     object Logs : Screen("logs", "Logs", Icons.Default.List)
+    object Skills : Screen("skills", "Skills", Icons.Default.Extension)
+    object ExperimentLab : Screen("experiment_lab", "Lab", Icons.Default.Science)
 }
 
 class MainActivity : ComponentActivity() {
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
         var agentsViewModel: AgentsViewModel? = null
         var productionViewModel: ProductionViewModel? = null
         var schedulerViewModel: SchedulerViewModel? = null
+        var phase7AViewModel: Phase7AViewModel? = null
 
         val crashFile = File(filesDir, "crash_log.txt")
         val initialCrashLog = try {
@@ -86,6 +89,7 @@ class MainActivity : ComponentActivity() {
             agentsViewModel = provider[AgentsViewModel::class.java]
             productionViewModel = provider[ProductionViewModel::class.java]
             schedulerViewModel = provider[SchedulerViewModel::class.java]
+            phase7AViewModel = provider[Phase7AViewModel::class.java]
             StartupTracker.markStepResult("MainActivity.ViewModels", true, "All ViewModels ready")
         } catch (t: Throwable) {
             Log.e("MainActivity", "Error during MainActivity init", t)
@@ -164,7 +168,8 @@ class MainActivity : ComponentActivity() {
                         councilViewModel != null &&
                         agentsViewModel != null &&
                         productionViewModel != null &&
-                        schedulerViewModel != null -> {
+                        schedulerViewModel != null &&
+                        phase7AViewModel != null -> {
                         MainAppContent(
                             channelViewModel = channelViewModel,
                             researchViewModel = researchViewModel,
@@ -172,6 +177,7 @@ class MainActivity : ComponentActivity() {
                             agentsViewModel = agentsViewModel,
                             productionViewModel = productionViewModel,
                             schedulerViewModel = schedulerViewModel,
+                            phase7AViewModel = phase7AViewModel,
                             securePrefs = securePrefs,
                             onOpenDebugReport = if (BuildConfig.DEBUG) {
                                 { showDebugStartupReport = true }
@@ -346,6 +352,7 @@ fun MainAppContent(
     agentsViewModel: AgentsViewModel,
     productionViewModel: ProductionViewModel,
     schedulerViewModel: SchedulerViewModel,
+    phase7AViewModel: Phase7AViewModel,
     securePrefs: SecurePrefs,
     onOpenDebugReport: (() -> Unit)? = null
 ) {
@@ -359,6 +366,8 @@ fun MainAppContent(
         Screen.Council,
         Screen.Analytics,
         Screen.Agents,
+        Screen.Skills,
+        Screen.ExperimentLab,
         Screen.Settings,
         Screen.Logs
     )
@@ -375,6 +384,12 @@ fun MainAppContent(
                         IconButton(onClick = onOpenDebugReport) {
                             Icon(Icons.Default.BugReport, contentDescription = "Startup Report")
                         }
+                    }
+                    IconButton(onClick = { navController.navigate(Screen.Skills.route) }) {
+                        Icon(Icons.Default.Extension, contentDescription = "Skills")
+                    }
+                    IconButton(onClick = { navController.navigate(Screen.ExperimentLab.route) }) {
+                        Icon(Icons.Default.Science, contentDescription = "Experiment Lab")
                     }
                     IconButton(onClick = { navController.navigate(Screen.Agents.route) }) {
                         Icon(Icons.Default.SmartToy, contentDescription = "Agents")
@@ -427,6 +442,8 @@ fun MainAppContent(
             composable(Screen.Council.route) { CouncilScreen(councilViewModel) }
             composable(Screen.Analytics.route) { AnalyticsScreen() }
             composable(Screen.Agents.route) { AgentsScreen(agentsViewModel) }
+            composable(Screen.Skills.route) { SkillsScreen(phase7AViewModel) }
+            composable(Screen.ExperimentLab.route) { ExperimentLabScreen(phase7AViewModel) }
             composable(Screen.Settings.route) { SettingsScreen(securePrefs) }
             composable(Screen.Logs.route) { LogsScreen() }
         }

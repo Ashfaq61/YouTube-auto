@@ -74,7 +74,7 @@ class ToonPilotApp : Application() {
         runStartupStep("Room Database") {
             val db = AppDatabase.getDatabase(this)
             db.openHelper.writableDatabase
-            "Database schema v1 ready"
+            "Database schema v2 ready"
         }
 
         // Step 4: WorkManager
@@ -83,7 +83,31 @@ class ToonPilotApp : Application() {
             "WorkManager initialized"
         }
 
-        // Step 5: Complete
+        // Step 5: Skill Engine (Phase 7A)
+        runStartupStep("Skill Engine (Phase 7A)") {
+            val prefs = SecurePrefs(this)
+            if (!prefs.isFeatureEnabled("feature_skill_engine", true)) {
+                "Disabled via Feature Flag"
+            } else {
+                val dao = AppDatabase.getDatabase(this).appDao()
+                com.example.domain.skills.SkillEngine(this, dao)
+                "Skill Engine ready"
+            }
+        }
+
+        // Step 6: Experiment Lab (Phase 7A)
+        runStartupStep("Experiment Lab (Phase 7A)") {
+            val prefs = SecurePrefs(this)
+            if (!prefs.isFeatureEnabled("feature_experiment_lab", true)) {
+                "Disabled via Feature Flag"
+            } else {
+                val dao = AppDatabase.getDatabase(this).appDao()
+                com.example.domain.experiments.ExperimentLab(dao)
+                "Experiment Lab ready"
+            }
+        }
+
+        // Step 7: Complete
         StartupTracker.markStepStarted(this, "App Ready")
         StartupTracker.markStepResult("App Launch Readiness", true, "Startup complete")
     }

@@ -63,4 +63,50 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: LogEntity)
+
+    // Phase 7A: Skill Engine
+    @Query("SELECT * FROM agent_skills ORDER BY agentName ASC, skillSlug ASC")
+    fun getAllSkills(): Flow<List<AgentSkillEntity>>
+
+    @Query("SELECT * FROM agent_skills WHERE (channelId = :channelId OR channelId = 0) AND agentName = :agentName AND enabled = 1 AND isApproved = 1")
+    suspend fun getActiveSkillsForAgent(channelId: Long, agentName: String): List<AgentSkillEntity>
+
+    @Query("SELECT COUNT(*) FROM agent_skills")
+    suspend fun getSkillCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSkill(skill: AgentSkillEntity): Long
+
+    @Update
+    suspend fun updateSkill(skill: AgentSkillEntity)
+
+    // Phase 7A: Skill Proposals
+    @Query("SELECT * FROM skill_proposals ORDER BY createdAt DESC")
+    fun getAllSkillProposals(): Flow<List<SkillProposalEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSkillProposal(proposal: SkillProposalEntity): Long
+
+    @Update
+    suspend fun updateSkillProposal(proposal: SkillProposalEntity)
+
+    // Phase 7A: Experiment Lab
+    @Query("SELECT * FROM experiments ORDER BY createdAt DESC")
+    fun getAllExperiments(): Flow<List<ExperimentEntity>>
+
+    @Query("SELECT * FROM experiments WHERE channelId = :channelId ORDER BY createdAt DESC")
+    fun getExperimentsForChannel(channelId: Long): Flow<List<ExperimentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExperiment(experiment: ExperimentEntity): Long
+
+    @Update
+    suspend fun updateExperiment(experiment: ExperimentEntity)
+
+    // Phase 7A: Video Post-Mortems
+    @Query("SELECT * FROM video_post_mortems ORDER BY createdAt DESC")
+    fun getAllPostMortems(): Flow<List<VideoPostMortemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPostMortem(postMortem: VideoPostMortemEntity): Long
 }
