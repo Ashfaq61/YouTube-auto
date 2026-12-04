@@ -13,13 +13,26 @@
 -keep @androidx.room.Dao interface * { *; }
 -keep class com.example.data.local.** { *; }
 
-# Retrofit & Moshi models
+# Retrofit & OkHttp
+-dontwarn retrofit2.**
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keep class okhttp3.** { *; }
+
+# Moshi & Network Models
+-keep class com.squareup.moshi.** { *; }
+-keep class com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
 -keepclassmembers class * {
     @com.squareup.moshi.Json <fields>;
 }
 -keep class com.example.data.network.** { *; }
--keepattributes Signature
--keepattributes *Annotation*
+-keep class *JsonAdapter { *; }
 
 # WorkManager Workers
 -keep class * extends androidx.work.Worker
