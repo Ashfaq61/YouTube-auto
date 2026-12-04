@@ -173,6 +173,110 @@ class SecurePrefs(context: Context) {
             try { sharedPreferences.edit().putInt("evergreen_mix_percent", value.coerceIn(0, 100)).apply() } catch (_: Exception) {}
         }
 
+    var reviewMode: String
+        get() {
+            return try {
+                val saved = sharedPreferences.getString("review_mode_level", null)
+                if (!saved.isNullOrBlank()) saved
+                else if (reviewModeEnabled) REVIEW_SEMI_AUTO else REVIEW_FULL_AUTO
+            } catch (_: Exception) {
+                REVIEW_SEMI_AUTO
+            }
+        }
+        set(value) {
+            try {
+                val normalized = when (value) {
+                    REVIEW_DRY_RUN, REVIEW_SEMI_AUTO, REVIEW_FULL_AUTO -> value
+                    else -> REVIEW_SEMI_AUTO
+                }
+                sharedPreferences.edit()
+                    .putString("review_mode_level", normalized)
+                    .putBoolean("review_mode_enabled", normalized != REVIEW_FULL_AUTO)
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+    var reviewModeEnabled: Boolean
+        get() = try { sharedPreferences.getBoolean("review_mode_enabled", true) } catch (_: Exception) { true }
+        set(value) {
+            try {
+                val level = if (value) {
+                    if (reviewMode == REVIEW_DRY_RUN) REVIEW_DRY_RUN else REVIEW_SEMI_AUTO
+                } else {
+                    REVIEW_FULL_AUTO
+                }
+                sharedPreferences.edit()
+                    .putBoolean("review_mode_enabled", value)
+                    .putString("review_mode_level", level)
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+    fun setChannelOAuthToken(channelId: Long, token: String, expiryMillis: Long = 0L, scopes: String = "") {
+        try {
+            val clean = token.trim()
+            val editor = sharedPreferences.edit()
+                .putString("oauth_token_$channelId", clean)
+                .putLong("oauth_expiry_$channelId", expiryMillis)
+            if (scopes.isNotBlank()) {
+                editor.putString("oauth_scopes_$channelId", scopes.trim())
+            }
+            editor.apply()
+        } catch (_: Exception) {}
+    }
+
+    fun getChannelOAuthToken(channelId: Long): String {
+        return try {
+            sharedPreferences.getString("oauth_token_$channelId", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun getChannelOAuthScopes(channelId: Long): String {
+        return try {
+            sharedPreferences.getString("oauth_scopes_$channelId", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun setChannelOAuthScopes(channelId: Long, scopes: String) {
+        try {
+            sharedPreferences.edit().putString("oauth_scopes_$channelId", scopes.trim()).apply()
+        } catch (_: Exception) {}
+    }
+
+    fun getChannelOAuthExpiry(channelId: Long): Long {
+        return try {
+            sharedPreferences.getLong("oauth_expiry_$channelId", 0L)
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun clearChannelOAuthToken(channelId: Long) {
+        try {
+            sharedPreferences.edit()
+                .remove("oauth_token_$channelId")
+                .remove("oauth_expiry_$channelId")
+                .remove("oauth_scopes_$channelId")
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun hasValidChannelOAuthToken(channelId: Long, legacyChannelToken: String = "", legacyExpiry: Long = 0L): Boolean {
+        val encryptedToken = getChannelOAuthToken(channelId)
+        if (encryptedToken.isNotBlank()) {
+            val exp = getChannelOAuthExpiry(channelId)
+            return exp == 0L || exp > System.currentTimeMillis()
+        }
+        if (legacyChannelToken.isNotBlank()) {
+            return legacyExpiry == 0L || legacyExpiry > System.currentTimeMillis()
+        }
+        return false
+    }
+
     fun isFeatureEnabled(flagKey: String, defaultValue: Boolean = true): Boolean {
         return try { sharedPreferences.getBoolean(flagKey, defaultValue) } catch (_: Exception) { defaultValue }
     }
@@ -385,11 +489,12 @@ class SecurePrefs(context: Context) {
                     result = result.replace(entry.key, maskKey(entry.key))
                 }
             }
-            result = result
-                .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "AIza••••REDACTED")
-                .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
-                .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
-                .replace(Regex("Bearer\\s+[0-9A-Za-z._-]{12,}"), "Bearer ••••REDACTED")
+            sharedPreferences.all.forEach { (k, v) ->
+                if (k.startsWith("oauth_token_") && v is String && v.length > 6) {
+                    result = result.replace(v, "ya29.••••REDACTED")
+                }
+            }
+            result = redactRegexSecrets(result)
         } catch (_: Exception) {}
         return result
     }
@@ -400,6 +505,19 @@ class SecurePrefs(context: Context) {
         const val COOLDOWN_15_MIN_MS = 15 * 60 * 1000L
         const val ROTATION_ROUND_ROBIN = "round_robin"
         const val ROTATION_FIRST_WORKING = "first_working"
+        const val REVIEW_DRY_RUN = "Dry-Run"
+        const val REVIEW_SEMI_AUTO = "Semi-Auto"
+        const val REVIEW_FULL_AUTO = "Full-Auto"
+
+        fun redactRegexSecrets(input: String): String {
+            return input
+                .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "AIza••••REDACTED")
+                .replace(Regex("ya29\\.[0-9A-Za-z._-]{12,}"), "ya29.••••REDACTED")
+                .replace(Regex("1//[0-9A-Za-z._-]{12,}"), "1//••••REDACTED")
+                .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
+                .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
+                .replace(Regex("Bearer\\s+[0-9A-Za-z._-]{12,}"), "Bearer ••••REDACTED")
+        }
 
         fun validateWebClientId(clientId: String): String? {
             val trimmed = clientId.trim()

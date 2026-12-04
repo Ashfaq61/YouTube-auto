@@ -14,6 +14,9 @@ interface AppDao {
     @Query("SELECT * FROM channels")
     fun getAllChannels(): Flow<List<ChannelEntity>>
 
+    @Query("SELECT * FROM channels")
+    suspend fun getAllChannelsOnce(): List<ChannelEntity>
+
     @Query("SELECT * FROM channels WHERE id = :channelId")
     suspend fun getChannelById(channelId: Long): ChannelEntity?
 
@@ -103,10 +106,100 @@ interface AppDao {
     @Update
     suspend fun updateExperiment(experiment: ExperimentEntity)
 
+    @Query("SELECT * FROM queue ORDER BY updatedAt DESC, scheduledTime DESC")
+    fun getAllQueue(): Flow<List<QueueEntity>>
+
+    @Query("SELECT * FROM queue ORDER BY updatedAt DESC, scheduledTime DESC")
+    suspend fun getAllQueueOnce(): List<QueueEntity>
+
+    @Query("SELECT * FROM queue WHERE id = :jobId")
+    suspend fun getQueueJobById(jobId: Long): QueueEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertQueueReturnId(queue: QueueEntity): Long
+
+    // Pipeline Steps
+    @Query("SELECT * FROM pipeline_steps WHERE jobId = :jobId ORDER BY stepOrder ASC")
+    fun getStepsForJob(jobId: Long): Flow<List<PipelineStepEntity>>
+
+    @Query("SELECT * FROM pipeline_steps WHERE jobId = :jobId ORDER BY stepOrder ASC")
+    suspend fun getStepsForJobOnce(jobId: Long): List<PipelineStepEntity>
+
+    @Query("SELECT * FROM pipeline_steps ORDER BY id DESC")
+    fun getAllPipelineSteps(): Flow<List<PipelineStepEntity>>
+
+    @Query("SELECT * FROM pipeline_steps WHERE status = 'FAILED' ORDER BY endedAt DESC LIMIT 1")
+    suspend fun getLatestFailedPipelineStep(): PipelineStepEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPipelineStep(step: PipelineStepEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPipelineSteps(steps: List<PipelineStepEntity>)
+
+    @Update
+    suspend fun updatePipelineStep(step: PipelineStepEntity)
+
+    @Query("SELECT * FROM app_logs ORDER BY timestamp DESC LIMIT 200")
+    suspend fun getRecentLogsOnce(): List<LogEntity>
+
+    // Compliance Audits
+    @Query("SELECT * FROM compliance_audits ORDER BY checkedAt DESC")
+    fun getAllComplianceAudits(): Flow<List<ComplianceAuditEntity>>
+
+    @Query("SELECT * FROM compliance_audits WHERE channelId = :channelId ORDER BY checkedAt DESC")
+    fun getComplianceAuditsForChannel(channelId: Long): Flow<List<ComplianceAuditEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertComplianceAudit(audit: ComplianceAuditEntity): Long
+
     // Phase 7A: Video Post-Mortems
     @Query("SELECT * FROM video_post_mortems ORDER BY createdAt DESC")
     fun getAllPostMortems(): Flow<List<VideoPostMortemEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPostMortem(postMortem: VideoPostMortemEntity): Long
+
+    // Phase 8B: Channel Analytics Snapshots, Video Stats, Insights, Analyst Reports
+    @Query("SELECT * FROM channel_snapshots WHERE channelId = :channelId ORDER BY dateIso ASC")
+    fun getSnapshotsForChannel(channelId: Long): Flow<List<ChannelSnapshotEntity>>
+
+    @Query("SELECT * FROM channel_snapshots WHERE channelId = :channelId ORDER BY dateIso ASC")
+    suspend fun getSnapshotsForChannelOnce(channelId: Long): List<ChannelSnapshotEntity>
+
+    @Query("SELECT * FROM channel_snapshots ORDER BY capturedAt DESC")
+    fun getAllSnapshots(): Flow<List<ChannelSnapshotEntity>>
+
+    @Query("DELETE FROM channel_snapshots WHERE channelId = :channelId AND dateIso = :dateIso AND source = :source")
+    suspend fun deleteSnapshotByDate(channelId: Long, dateIso: String, source: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSnapshot(snapshot: ChannelSnapshotEntity): Long
+
+    @Query("SELECT * FROM video_stats WHERE channelId = :channelId ORDER BY views DESC")
+    fun getVideoStatsForChannel(channelId: Long): Flow<List<VideoStatEntity>>
+
+    @Query("SELECT * FROM video_stats WHERE channelId = :channelId ORDER BY views DESC")
+    suspend fun getVideoStatsForChannelOnce(channelId: Long): List<VideoStatEntity>
+
+    @Query("DELETE FROM video_stats WHERE channelId = :channelId")
+    suspend fun clearVideoStatsForChannel(channelId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideoStats(videos: List<VideoStatEntity>)
+
+    @Query("SELECT * FROM channel_insight_metrics WHERE channelId = :channelId ORDER BY valuePrimary DESC")
+    fun getInsightsForChannel(channelId: Long): Flow<List<ChannelInsightMetricEntity>>
+
+    @Query("DELETE FROM channel_insight_metrics WHERE channelId = :channelId AND category = :category")
+    suspend fun clearInsightsForChannelCategory(channelId: Long, category: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInsightMetrics(metrics: List<ChannelInsightMetricEntity>)
+
+    @Query("SELECT * FROM analyst_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    fun getReportsForChannel(channelId: Long): Flow<List<AnalystReportEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAnalystReport(report: AnalystReportEntity): Long
 }

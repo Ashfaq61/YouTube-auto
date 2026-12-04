@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
+import com.example.data.local.ComplianceAuditEntity
 import com.example.data.local.StoryBankEntity
 import com.example.data.repository.ComplianceAgent
 import com.example.data.repository.QualityReviewer
@@ -39,6 +40,20 @@ class AgentsViewModel(application: Application) : AndroidViewModel(application) 
         val similarity = varietyEngine.calculateSimilarity(topic, pastStories)
         val compliance = complianceAgent.auditScript(topic, script, similarity)
         val quality = qualityReviewer.review(hook, script)
+
+        viewModelScope.launch {
+            try {
+                dao.insertComplianceAudit(
+                    ComplianceAuditEntity(
+                        channelId = channelId,
+                        title = topic.ifBlank { "Untitled Script" },
+                        passed = compliance.isPassed && quality.overallPassed,
+                        similarityScore = similarity,
+                        reason = compliance.reason
+                    )
+                )
+            } catch (_: Exception) {}
+        }
 
         _auditResult.value = """
             [Variety Engine]: Similarity Score = ${(similarity * 100).toInt()}% (Threshold: 35%)

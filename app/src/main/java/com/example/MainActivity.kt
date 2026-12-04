@@ -29,10 +29,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.data.secure.SecurePrefs
 import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
@@ -44,6 +46,9 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Channels : Screen("channels", "Channels", Icons.Default.Subscriptions)
     object Research : Screen("research", "Research", Icons.Default.Search)
     object Production : Screen("production", "Production", Icons.Default.Movie)
+    object Pipeline : Screen("pipeline?filter={filter}", "Pipeline", Icons.Default.Timeline) {
+        fun buildRoute(filter: String = "ALL") = "pipeline?filter=$filter"
+    }
     object Scheduler : Screen("scheduler", "Scheduler", Icons.Default.Schedule)
     object Council : Screen("council", "Council", Icons.Default.Groups)
     object Analytics : Screen("analytics", "Analytics", Icons.Default.Insights)
@@ -52,6 +57,9 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Logs : Screen("logs", "Logs", Icons.Default.List)
     object Skills : Screen("skills", "Skills", Icons.Default.Extension)
     object ExperimentLab : Screen("experiment_lab", "Lab", Icons.Default.Science)
+    object Preflight : Screen("preflight", "Pre-flight", Icons.Default.FactCheck)
+    object TruthTable : Screen("truth_table", "Truth", Icons.Default.VerifiedUser)
+    object Comments : Screen("comments", "Comments", Icons.Default.Forum)
 }
 
 class MainActivity : ComponentActivity() {
@@ -68,6 +76,10 @@ class MainActivity : ComponentActivity() {
         var productionViewModel: ProductionViewModel? = null
         var schedulerViewModel: SchedulerViewModel? = null
         var phase7AViewModel: Phase7AViewModel? = null
+        var dashboardViewModel: DashboardViewModel? = null
+        var pipelineViewModel: PipelineViewModel? = null
+        var analyticsViewModel: AnalyticsViewModel? = null
+        var commentsViewModel: CommentsViewModel? = null
 
         val crashFile = File(filesDir, "crash_log.txt")
         val initialCrashLog = try {
@@ -90,6 +102,10 @@ class MainActivity : ComponentActivity() {
             productionViewModel = provider[ProductionViewModel::class.java]
             schedulerViewModel = provider[SchedulerViewModel::class.java]
             phase7AViewModel = provider[Phase7AViewModel::class.java]
+            dashboardViewModel = provider[DashboardViewModel::class.java]
+            pipelineViewModel = provider[PipelineViewModel::class.java]
+            analyticsViewModel = provider[AnalyticsViewModel::class.java]
+            commentsViewModel = provider[CommentsViewModel::class.java]
             StartupTracker.markStepResult("MainActivity.ViewModels", true, "All ViewModels ready")
         } catch (t: Throwable) {
             Log.e("MainActivity", "Error during MainActivity init", t)
@@ -104,7 +120,6 @@ class MainActivity : ComponentActivity() {
                 var showDebugStartupReport by remember { mutableStateOf(BuildConfig.DEBUG && initialCrashLog == null) }
                 val context = LocalContext.current
 
-                // Request POST_NOTIFICATIONS on Android 13+ safely
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { _ -> }
@@ -127,16 +142,10 @@ class MainActivity : ComponentActivity() {
                     crashLog != null -> {
                         CrashErrorScreen(
                             logText = crashLog ?: "",
-                            onCopy = {
-                                copyLogToClipboard(context, crashLog ?: "")
-                            },
-                            onShare = {
-                                shareLogText(context, crashLog ?: "")
-                            },
+                            onCopy = { copyLogToClipboard(context, crashLog ?: "") },
+                            onShare = { shareLogText(context, crashLog ?: "") },
                             onSafeMode = {
-                                try {
-                                    crashFile.delete()
-                                } catch (_: Exception) {}
+                                try { crashFile.delete() } catch (_: Exception) {}
                                 StartupTracker.isSafeMode = true
                                 crashLog = null
                             }
@@ -169,7 +178,11 @@ class MainActivity : ComponentActivity() {
                         agentsViewModel != null &&
                         productionViewModel != null &&
                         schedulerViewModel != null &&
-                        phase7AViewModel != null -> {
+                        phase7AViewModel != null &&
+                        dashboardViewModel != null &&
+                        pipelineViewModel != null &&
+                        analyticsViewModel != null &&
+                        commentsViewModel != null -> {
                         MainAppContent(
                             channelViewModel = channelViewModel,
                             researchViewModel = researchViewModel,
@@ -178,6 +191,10 @@ class MainActivity : ComponentActivity() {
                             productionViewModel = productionViewModel,
                             schedulerViewModel = schedulerViewModel,
                             phase7AViewModel = phase7AViewModel,
+                            dashboardViewModel = dashboardViewModel,
+                            pipelineViewModel = pipelineViewModel,
+                            analyticsViewModel = analyticsViewModel,
+                            commentsViewModel = commentsViewModel,
                             securePrefs = securePrefs,
                             onOpenDebugReport = if (BuildConfig.DEBUG) {
                                 { showDebugStartupReport = true }
@@ -353,25 +370,23 @@ fun MainAppContent(
     productionViewModel: ProductionViewModel,
     schedulerViewModel: SchedulerViewModel,
     phase7AViewModel: Phase7AViewModel,
+    dashboardViewModel: DashboardViewModel,
+    pipelineViewModel: PipelineViewModel,
+    analyticsViewModel: AnalyticsViewModel,
+    commentsViewModel: CommentsViewModel,
     securePrefs: SecurePrefs,
     onOpenDebugReport: (() -> Unit)? = null
 ) {
     val navController = rememberNavController()
-    val items = listOf(
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
+    val bottomItems = listOf(
         Screen.Dashboard,
+        Screen.Pipeline,
         Screen.Channels,
         Screen.Research,
-        Screen.Production,
-        Screen.Scheduler,
-        Screen.Council,
-        Screen.Analytics,
-        Screen.Agents,
-        Screen.Skills,
-        Screen.ExperimentLab,
-        Screen.Settings,
-        Screen.Logs
+        Screen.Analytics
     )
-    val channels by channelViewModel.channels.collectAsState(initial = emptyList())
 
     Scaffold(
         topBar = {
@@ -385,17 +400,43 @@ fun MainAppContent(
                             Icon(Icons.Default.BugReport, contentDescription = "Startup Report")
                         }
                     }
-                    IconButton(onClick = { navController.navigate(Screen.Skills.route) }) {
-                        Icon(Icons.Default.Extension, contentDescription = "Skills")
+                    IconButton(onClick = { navController.navigate(Screen.Preflight.route) }) {
+                        Icon(Icons.Default.FactCheck, contentDescription = "Pre-flight Diagnostics")
                     }
-                    IconButton(onClick = { navController.navigate(Screen.ExperimentLab.route) }) {
-                        Icon(Icons.Default.Science, contentDescription = "Experiment Lab")
-                    }
-                    IconButton(onClick = { navController.navigate(Screen.Agents.route) }) {
-                        Icon(Icons.Default.SmartToy, contentDescription = "Agents")
+                    IconButton(onClick = { navController.navigate(Screen.TruthTable.route) }) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = "Feature Truth Table")
                     }
                     IconButton(onClick = { navController.navigate(Screen.Settings.route) }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More Screens")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            listOf(
+                                Screen.Comments,
+                                Screen.Production,
+                                Screen.Scheduler,
+                                Screen.Council,
+                                Screen.Agents,
+                                Screen.Skills,
+                                Screen.ExperimentLab,
+                                Screen.Logs
+                            ).forEach { dest ->
+                                DropdownMenuItem(
+                                    text = { Text(dest.title) },
+                                    leadingIcon = { Icon(dest.icon, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        navController.navigate(dest.route)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -404,13 +445,19 @@ fun MainAppContent(
             NavigationBar {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
-                items.take(5).forEach { screen ->
+                bottomItems.forEach { screen ->
+                    val targetRoute = if (screen == Screen.Pipeline) Screen.Pipeline.buildRoute("ALL") else screen.route
+                    val isSelected = if (screen == Screen.Pipeline) {
+                        currentRoute?.startsWith("pipeline") == true
+                    } else {
+                        currentRoute == screen.route
+                    }
                     NavigationBarItem(
                         icon = { Icon(screen.icon, contentDescription = screen.title) },
                         label = { Text(screen.title) },
-                        selected = currentRoute == screen.route,
+                        selected = isSelected,
                         onClick = {
-                            navController.navigate(screen.route) {
+                            navController.navigate(targetRoute) {
                                 popUpTo(navController.graph.findStartDestination().id) {
                                     saveState = true
                                 }
@@ -430,20 +477,60 @@ fun MainAppContent(
         ) {
             composable(Screen.Dashboard.route) {
                 DashboardScreen(
-                    channels = channels,
-                    securePrefs = securePrefs,
-                    onOpenSettings = { navController.navigate(Screen.Settings.route) }
+                    viewModel = dashboardViewModel,
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) },
+                    onOpenPreflight = { navController.navigate(Screen.Preflight.route) },
+                    onOpenPipeline = { filter ->
+                        pipelineViewModel.selectJob(null)
+                        navController.navigate(Screen.Pipeline.buildRoute(filter))
+                    },
+                    onOpenTruthTable = { navController.navigate(Screen.TruthTable.route) }
                 )
+            }
+            composable(
+                route = Screen.Pipeline.route,
+                arguments = listOf(navArgument("filter") {
+                    type = NavType.StringType
+                    defaultValue = "ALL"
+                })
+            ) { backStackEntry ->
+                val filter = backStackEntry.arguments?.getString("filter") ?: "ALL"
+                PipelineScreen(
+                    viewModel = pipelineViewModel,
+                    initialFilter = filter,
+                    onOpenTruthTable = { navController.navigate(Screen.TruthTable.route) }
+                )
+            }
+            composable(Screen.TruthTable.route) {
+                TruthTableScreen(onBack = { navController.popBackStack() })
             }
             composable(Screen.Channels.route) { ChannelsScreen(channelViewModel) }
             composable(Screen.Research.route) { ResearchScreen(researchViewModel) }
             composable(Screen.Production.route) { ProductionScreen(productionViewModel) }
-            composable(Screen.Scheduler.route) { SchedulerScreen(schedulerViewModel) }
+            composable(Screen.Scheduler.route) {
+                SchedulerScreen(
+                    viewModel = schedulerViewModel,
+                    onOpenComments = { navController.navigate(Screen.Comments.route) }
+                )
+            }
+            composable(Screen.Comments.route) { CommentsScreen(commentsViewModel) }
             composable(Screen.Council.route) { CouncilScreen(councilViewModel) }
-            composable(Screen.Analytics.route) { AnalyticsScreen() }
+            composable(Screen.Analytics.route) { AnalyticsScreen(analyticsViewModel) }
             composable(Screen.Agents.route) { AgentsScreen(agentsViewModel) }
             composable(Screen.Skills.route) { SkillsScreen(phase7AViewModel) }
             composable(Screen.ExperimentLab.route) { ExperimentLabScreen(phase7AViewModel) }
+            composable(Screen.Preflight.route) {
+                PreflightScreen(
+                    viewModel = dashboardViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) },
+                    onOpenChannels = { navController.navigate(Screen.Channels.route) },
+                    onOpenJobInPipeline = { jobId ->
+                        pipelineViewModel.selectJob(jobId)
+                        navController.navigate(Screen.Pipeline.buildRoute("ALL"))
+                    }
+                )
+            }
             composable(Screen.Settings.route) { SettingsScreen(securePrefs) }
             composable(Screen.Logs.route) { LogsScreen() }
         }

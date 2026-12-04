@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 class CouncilViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getDatabase(application).appDao()
-    private val councilService = CouncilService()
+    private val councilService = CouncilService(application)
 
     val sessions: StateFlow<List<CouncilSessionEntity>> = dao.getAllCouncilSessions().stateIn(
         scope = viewModelScope,

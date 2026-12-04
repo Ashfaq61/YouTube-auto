@@ -6,9 +6,19 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.data.analytics.ChannelAnalyticsRepository
 import com.example.data.local.AppDatabase
+import com.example.data.network.QuotaManager
 import com.example.data.secure.SecurePrefs
+import com.example.data.worker.AnalyticsSyncWorker
+import com.example.domain.diagnostics.FeatureTruthAudit
+import com.example.domain.pipeline.PipelineRunner
+import java.util.concurrent.TimeUnit
 
 class ToonPilotApp : Application() {
 
@@ -74,13 +84,32 @@ class ToonPilotApp : Application() {
         runStartupStep("Room Database") {
             val db = AppDatabase.getDatabase(this)
             db.openHelper.writableDatabase
-            "Database schema v2 ready"
+            "Database schema v5 ready"
         }
 
-        // Step 4: WorkManager
+        // Step 4: WorkManager & Periodic Sync / Verification Workers
         runStartupStep("WorkManager") {
-            WorkManager.getInstance(this)
-            "WorkManager initialized"
+            val wm = WorkManager.getInstance(this)
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val periodic = PeriodicWorkRequestBuilder<AnalyticsSyncWorker>(24, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            wm.enqueueUniquePeriodicWork(
+                "toon_pilot_daily_analytics_sync",
+                ExistingPeriodicWorkPolicy.KEEP,
+                periodic
+            )
+            val verification = PeriodicWorkRequestBuilder<com.example.data.worker.VerificationWorker>(6, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            wm.enqueueUniquePeriodicWork(
+                "toon_pilot_post_upload_verification",
+                ExistingPeriodicWorkPolicy.KEEP,
+                verification
+            )
+            "WorkManager analytics & verification scheduled"
         }
 
         // Step 5: Skill Engine (Phase 7A)
@@ -107,7 +136,19 @@ class ToonPilotApp : Application() {
             }
         }
 
-        // Step 7: Complete
+        // Step 7: Pipeline Tracker, Analytics Repository, Healer & Truth Audit (Phase 8)
+        runStartupStep("Pipeline, Analytics & Healer (Phase 8)") {
+            val prefs = SecurePrefs(this)
+            val dao = AppDatabase.getDatabase(this).appDao()
+            val quota = QuotaManager(this)
+            PipelineRunner(this, dao, prefs, quota)
+            ChannelAnalyticsRepository(this, dao, prefs, quota)
+            com.example.domain.pipeline.HealerService(this, dao, prefs, quota)
+            val count = FeatureTruthAudit.getAllFeatures().size
+            "All Phase 8 engines ready ($count audited modules)"
+        }
+
+        // Step 8: Complete
         StartupTracker.markStepStarted(this, "App Ready")
         StartupTracker.markStepResult("App Launch Readiness", true, "Startup complete")
     }

@@ -11,6 +11,17 @@ data class QueueEntity(
     val videoType: String, // Short or Long
     val title: String,
     val script: String,
-    val status: String = "Queued", // Queued, Producing, Publishing, Published, Failed
-    val scheduledTime: Long = System.currentTimeMillis()
+    val status: String = "PLANNED", // PLANNED, RENDERING, UPLOADING, LIVE, FAILED
+    val scheduledTime: Long = System.currentTimeMillis(),
+    val errorMessage: String = "",
+    val videoId: String = "",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val outputFilePath: String = "",
+    val uploadBytesSent: Long = 0L,
+    val uploadBytesTotal: Long = 0L,
+    val uploadStatus: String = "",
+    val privacyStatus: String = "",
+    val requestedPrivacy: String = "unlisted",
+    val rejectionReason: String = "",
+    val failureReason: String = ""
 )
