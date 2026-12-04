@@ -4,20 +4,143 @@ import com.example.data.analytics.YouTubeAnalyticsParser
 import com.example.data.local.ChannelEntity
 import com.example.data.local.ChannelSnapshotEntity
 import com.example.data.local.PipelineStepEntity
+import com.example.data.local.QueueEntity
+import com.example.data.local.StoryBankEntity
 import com.example.data.local.VideoStatEntity
+import com.example.data.network.QuotaManager
+import com.example.data.network.QuotaStore
+import com.example.data.repository.VarietyEngine
 import com.example.data.scheduler.CommunityAgent
 import com.example.data.scheduler.UploadManager
 import com.example.data.secure.SecurePrefs
 import com.example.domain.diagnostics.FeatureTruthAudit
 import com.example.domain.diagnostics.FeatureTruthStatus
 import com.example.domain.diagnostics.PreflightEngine
+import com.example.domain.pipeline.HealerService
 import com.example.domain.pipeline.PipelineRunner
 import com.example.domain.pipeline.PipelineSteps
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 
 class Phase8PipelineAndAnalyticsTest {
+
+    private class FakeQuotaStore : QuotaStore {
+        private val strings = mutableMapOf<String, String>()
+        private val ints = mutableMapOf<String, Int>()
+        private val longs = mutableMapOf<String, Long>()
+
+        override fun getString(key: String, default: String): String = strings[key] ?: default
+        override fun getInt(key: String, default: Int): Int = ints[key] ?: default
+        override fun getLong(key: String, default: Long): Long = longs[key] ?: default
+        override fun saveQuotaState(date: String, usedUnits: Int, updatedAt: Long) {
+            strings["quota_date"] = date
+            ints["used_units"] = usedUnits
+            longs["quota_updated_at"] = updatedAt
+        }
+    }
+
+    @Test
+    fun `variety engine scores duplicate topics high and distinct topics low`() {
+        val engine = VarietyEngine()
+        val past = listOf(
+            StoryBankEntity(
+                id = 1L,
+                channelId = 1L,
+                topic = "Clever fox and crow forest adventure",
+                plot = "Fox tricks crow for cheese in the forest",
+                hook = "Watch what happens when the crow sings!"
+            )
+        )
+
+        assertEquals(0.0, engine.calculateSimilarity("Clever fox adventure", emptyList()), 0.0001)
+
+        val duplicateScore = engine.calculateSimilarity("Clever fox and crow forest story", past)
+        val distinctScore = engine.calculateSimilarity("Space rocket moon landing astronauts", past)
+
+        assertTrue("Expected duplicate similarity > 0.3, was $duplicateScore", duplicateScore > 0.3)
+        assertEquals(0.0, distinctScore, 0.0001)
+    }
+
+    @Test
+    fun `quota manager tracks daily units limit and resets on date rollover using fake store`() {
+        var currentDay = "2026-12-03"
+        var currentTime = 1_000_000L
+        val manager = QuotaManager(
+            store = FakeQuotaStore(),
+            todayProvider = { currentDay },
+            nowMillisProvider = { currentTime }
+        )
+
+        assertEquals(0, manager.getUsedUnits())
+        assertTrue(manager.hasQuota(1600))
+
+        manager.consumeUnits(1600)
+        assertEquals(1600, manager.getUsedUnits())
+        assertEquals(1_000_000L, manager.getLastUpdatedAt())
+
+        manager.consumeUnits(8000)
+        assertEquals(9600, manager.getUsedUnits())
+        assertTrue(manager.hasQuota(400))
+        assertFalse(manager.hasQuota(401))
+
+        // Next day rollover resets quota and timestamp
+        currentDay = "2026-12-04"
+        assertEquals(0, manager.getUsedUnits())
+        assertEquals(0L, manager.getLastUpdatedAt())
+        assertTrue(manager.hasQuota(1600))
+    }
+
+    @Test
+    fun `healer service recovers stalled jobs and verifies post-upload statuses`() = runTest {
+        val now = 10_000_000L
+        val stalledUpdatedAt = now - HealerService.STALLED_THRESHOLD_MS - 60_000L
+        val recentUpdatedAt = now - 5 * 60_000L
+
+        val jobs = mutableListOf(
+            QueueEntity(id = 1L, channelId = 1L, videoType = "Short", title = "Stalled Render", script = "s1", status = "RENDERING", updatedAt = stalledUpdatedAt),
+            QueueEntity(id = 2L, channelId = 1L, videoType = "Short", title = "Active Render", script = "s2", status = "RENDERING", updatedAt = recentUpdatedAt),
+            QueueEntity(id = 3L, channelId = 1L, videoType = "Short", title = "Public Kept Private", script = "s3", status = "LIVE", videoId = "vid_priv", requestedPrivacy = "public"),
+            QueueEntity(id = 4L, channelId = 1L, videoType = "Short", title = "Rejected Video", script = "s4", status = "LIVE", videoId = "vid_rej", requestedPrivacy = "unlisted")
+        )
+        val steps = mutableListOf(
+            PipelineStepEntity(id = 10L, jobId = 1L, channelId = 1L, step = PipelineSteps.RENDER, stepOrder = 8, status = PipelineStepEntity.STATUS_RUNNING, startedAt = stalledUpdatedAt)
+        )
+
+        val summary = HealerService.runVerificationAndHealing(
+            jobs = jobs.toList(),
+            nowMillis = now,
+            ytKey = "test-yt-key",
+            getStepsForJob = { jobId -> steps.filter { it.jobId == jobId } },
+            updateStep = { updated ->
+                val idx = steps.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) steps[idx] = updated
+            },
+            updateQueue = { updated ->
+                val idx = jobs.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) jobs[idx] = updated
+            },
+            getOAuthTokenForChannel = { "" },
+            pollStatus = { videoId, _, _ ->
+                when (videoId) {
+                    "vid_priv" -> UploadManager.ProcessingStatusResult(true, uploadStatus = "processed", privacyStatus = "private")
+                    "vid_rej" -> UploadManager.ProcessingStatusResult(true, uploadStatus = "rejected", privacyStatus = "private", rejectionReason = "duplicate")
+                    else -> UploadManager.ProcessingStatusResult(false)
+                }
+            }
+        )
+
+        assertEquals(1, summary.recoveredStalledCount)
+        assertEquals(2, summary.verifiedLiveCount)
+        assertEquals(1, summary.privateAuditWarnings)
+        assertEquals("FAILED", jobs[0].status)
+        assertEquals(PipelineStepEntity.STATUS_FAILED, steps[0].status)
+        assertEquals("RENDERING", jobs[1].status)
+        assertEquals("private", jobs[2].privacyStatus)
+        assertEquals("FAILED", jobs[3].status)
+        assertTrue(jobs[3].errorMessage.contains("duplicate"))
+    }
 
     @Test
     fun `pipeline creates all 12 ordered steps starting PENDING`() {
@@ -30,16 +153,13 @@ class Phase8PipelineAndAnalyticsTest {
     }
 
     @Test
-    fun `status normalization maps all queue states accurately`() {
+    fun `scheduler status normalization and upload file guard work accurately`() {
         assertEquals("PLANNED", PreflightEngine.normalizeStatus("Queued"))
         assertEquals("RENDERING", PreflightEngine.normalizeStatus("Producing"))
         assertEquals("UPLOADING", PreflightEngine.normalizeStatus("Publishing"))
         assertEquals("LIVE", PreflightEngine.normalizeStatus("Unlisted"))
         assertEquals("FAILED", PreflightEngine.normalizeStatus("Error"))
-    }
 
-    @Test
-    fun `upload file guard rejects missing or empty mp4 files`() {
         val missingFile = File("nonexistent_test_file_8c.mp4")
         assertNotNull(UploadManager.validateFileForUpload(missingFile))
 
