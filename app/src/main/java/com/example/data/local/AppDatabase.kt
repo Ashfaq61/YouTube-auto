@@ -24,9 +24,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChannelSnapshotEntity::class,
         VideoStatEntity::class,
         ChannelInsightMetricEntity::class,
-        AnalystReportEntity::class
+        AnalystReportEntity::class,
+        WatchlistChannelEntity::class,
+        WatchlistSnapshotEntity::class,
+        VideoIntelligenceEntity::class,
+        CompetitorReportEntity::class,
+        SeoPackageEntity::class,
+        AssistantMessageEntity::class,
+        SavedReportEntity::class,
+        SavedMarketplaceToolEntity::class
     ],
-    version = 5,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -239,6 +247,175 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watchlist_channels` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `youtubeChannelId` TEXT NOT NULL,
+                        `handle` TEXT NOT NULL,
+                        `inputQuery` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `thumbnailUrl` TEXT NOT NULL,
+                        `country` TEXT NOT NULL,
+                        `publishedAt` TEXT NOT NULL,
+                        `uploadsPlaylistId` TEXT NOT NULL,
+                        `subscriberCount` INTEGER NOT NULL,
+                        `viewCount` INTEGER NOT NULL,
+                        `videoCount` INTEGER NOT NULL,
+                        `avgViewsPerVideo` REAL NOT NULL,
+                        `medianViews` REAL NOT NULL,
+                        `uploadFrequencyPerWeek` REAL NOT NULL,
+                        `shortsCount` INTEGER NOT NULL,
+                        `longCount` INTEGER NOT NULL,
+                        `isCompetitor` INTEGER NOT NULL,
+                        `recentVideosJson` TEXT NOT NULL,
+                        `lastSyncedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watchlist_snapshots` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `watchlistId` INTEGER NOT NULL,
+                        `youtubeChannelId` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `subscriberCount` INTEGER NOT NULL,
+                        `viewCount` INTEGER NOT NULL,
+                        `videoCount` INTEGER NOT NULL,
+                        `capturedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_intelligence` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `videoChannelId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `tagsJson` TEXT NOT NULL,
+                        `categoryId` TEXT NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `publishedAt` TEXT NOT NULL,
+                        `thumbnailUrl` TEXT NOT NULL,
+                        `views` INTEGER NOT NULL,
+                        `likes` INTEGER NOT NULL,
+                        `comments` INTEGER NOT NULL,
+                        `engagementRatePct` REAL NOT NULL,
+                        `viewsPerHour` REAL NOT NULL,
+                        `seoScore` INTEGER NOT NULL,
+                        `seoAuditJson` TEXT NOT NULL,
+                        `aiSuggestionsJson` TEXT NOT NULL,
+                        `analyzedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `competitor_reports` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `regionCode` TEXT NOT NULL,
+                        `categoryId` TEXT NOT NULL,
+                        `competitorIdsJson` TEXT NOT NULL,
+                        `comparisonSummaryJson` TEXT NOT NULL,
+                        `opportunitiesJson` TEXT NOT NULL,
+                        `trendingSummaryJson` TEXT NOT NULL,
+                        `reportMarkdown` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seo_packages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `topic` TEXT NOT NULL,
+                        `languageMode` TEXT NOT NULL,
+                        `variantsJson` TEXT NOT NULL,
+                        `improvedDescription` TEXT NOT NULL,
+                        `keywordsJson` TEXT NOT NULL,
+                        `competitorGapJson` TEXT NOT NULL,
+                        `hashtagsJson` TEXT NOT NULL,
+                        `thumbnailConcept` TEXT NOT NULL,
+                        `providerUsed` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `assistant_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `citationsJson` TEXT NOT NULL,
+                        `suggestedActionType` TEXT NOT NULL,
+                        `suggestedActionPayload` TEXT NOT NULL,
+                        `providerUsed` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_reports` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `reportType` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `summaryUrdu` TEXT NOT NULL,
+                        `bodyMarkdown` TEXT NOT NULL,
+                        `csvContent` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_marketplace_tools` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `toolId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `author` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `licenseSpdx` TEXT NOT NULL,
+                        `commercialSafe` TEXT NOT NULL,
+                        `desktopOnlyFlag` INTEGER NOT NULL,
+                        `desktopOnlyReason` TEXT NOT NULL,
+                        `starsOrDownloads` INTEGER NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `aiSummary` TEXT NOT NULL,
+                        `savedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -246,7 +423,15 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "yt_autopilot_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

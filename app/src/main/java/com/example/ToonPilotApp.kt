@@ -84,10 +84,10 @@ class ToonPilotApp : Application() {
         runStartupStep("Room Database") {
             val db = AppDatabase.getDatabase(this)
             db.openHelper.writableDatabase
-            "Database schema v5 ready"
+            "Database schema v8 ready"
         }
 
-        // Step 4: WorkManager & Periodic Sync / Verification Workers
+        // Step 4: WorkManager & Periodic Sync / Verification / Watchlist Workers
         runStartupStep("WorkManager") {
             val wm = WorkManager.getInstance(this)
             val constraints = Constraints.Builder()
@@ -109,7 +109,15 @@ class ToonPilotApp : Application() {
                 ExistingPeriodicWorkPolicy.KEEP,
                 verification
             )
-            "WorkManager analytics & verification scheduled"
+            val watchlistSync = PeriodicWorkRequestBuilder<com.example.data.worker.WatchlistSnapshotWorker>(24, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            wm.enqueueUniquePeriodicWork(
+                "toon_pilot_watchlist_daily_snapshot",
+                ExistingPeriodicWorkPolicy.KEEP,
+                watchlistSync
+            )
+            "WorkManager analytics, verification & watchlist scheduled"
         }
 
         // Step 5: Skill Engine (Phase 7A)
@@ -148,7 +156,44 @@ class ToonPilotApp : Application() {
             "All Phase 8 engines ready ($count audited modules)"
         }
 
-        // Step 8: Complete
+        // Step 8: Insights & Tools (Phase 9A)
+        runStartupStep("Insights & Tools (Phase 9A)") {
+            val prefs = SecurePrefs(this)
+            val dao = AppDatabase.getDatabase(this).appDao()
+            val quota = QuotaManager(this)
+            com.example.data.insights.InsightsRepository(this, dao, prefs, quota)
+            "Channel Analyzer, Video Intel & Competitor Engine ready"
+        }
+
+        // Step 9: SEO Engine, AI Assistant & Reports (Phase 9B)
+        runStartupStep("SEO, Assistant & Reports (Phase 9B)") {
+            val prefs = SecurePrefs(this)
+            val dao = AppDatabase.getDatabase(this).appDao()
+            val quota = QuotaManager(this)
+            com.example.domain.seo.SEOAgent(this, dao, prefs, quota)
+            com.example.domain.assistant.AssistantAgent(this, dao, prefs)
+            if (prefs.scheduledReportsEnabled) {
+                val req = PeriodicWorkRequestBuilder<com.example.data.worker.ScheduledReportWorker>(24, TimeUnit.HOURS).build()
+                WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                    "toon_pilot_scheduled_reports",
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    req
+                )
+            }
+            "SEOAgent, AssistantAgent & PDF/CSV Reports ready"
+        }
+
+        // Step 10: API Status Dashboard, Connection Diagnostics & Safe Marketplace (Phase 9C)
+        runStartupStep("API Diagnostics & Marketplace (Phase 9C)") {
+            val prefs = SecurePrefs(this)
+            val dao = AppDatabase.getDatabase(this).appDao()
+            val quota = QuotaManager(this)
+            com.example.domain.diagnostics.ApiDiagnosticsEngine(this, prefs, quota)
+            com.example.domain.marketplace.AiToolsMarketplaceRepository(this, dao, prefs)
+            "API Health, Diagnostics & Safe Marketplace ready"
+        }
+
+        // Step 11: Complete
         StartupTracker.markStepStarted(this, "App Ready")
         StartupTracker.markStepResult("App Launch Readiness", true, "Startup complete")
     }

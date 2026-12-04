@@ -60,6 +60,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Preflight : Screen("preflight", "Pre-flight", Icons.Default.FactCheck)
     object TruthTable : Screen("truth_table", "Truth", Icons.Default.VerifiedUser)
     object Comments : Screen("comments", "Comments", Icons.Default.Forum)
+    object InsightsTools : Screen("insights_tools", "Insights & Tools", Icons.Default.AutoAwesome)
 }
 
 class MainActivity : ComponentActivity() {
@@ -80,6 +81,9 @@ class MainActivity : ComponentActivity() {
         var pipelineViewModel: PipelineViewModel? = null
         var analyticsViewModel: AnalyticsViewModel? = null
         var commentsViewModel: CommentsViewModel? = null
+        var insightsToolsViewModel: InsightsToolsViewModel? = null
+        var insightsTools9BViewModel: InsightsTools9BViewModel? = null
+        var insightsTools9CViewModel: InsightsTools9CViewModel? = null
 
         val crashFile = File(filesDir, "crash_log.txt")
         val initialCrashLog = try {
@@ -106,6 +110,9 @@ class MainActivity : ComponentActivity() {
             pipelineViewModel = provider[PipelineViewModel::class.java]
             analyticsViewModel = provider[AnalyticsViewModel::class.java]
             commentsViewModel = provider[CommentsViewModel::class.java]
+            insightsToolsViewModel = provider[InsightsToolsViewModel::class.java]
+            insightsTools9BViewModel = provider[InsightsTools9BViewModel::class.java]
+            insightsTools9CViewModel = provider[InsightsTools9CViewModel::class.java]
             StartupTracker.markStepResult("MainActivity.ViewModels", true, "All ViewModels ready")
         } catch (t: Throwable) {
             Log.e("MainActivity", "Error during MainActivity init", t)
@@ -182,7 +189,10 @@ class MainActivity : ComponentActivity() {
                         dashboardViewModel != null &&
                         pipelineViewModel != null &&
                         analyticsViewModel != null &&
-                        commentsViewModel != null -> {
+                        commentsViewModel != null &&
+                        insightsToolsViewModel != null &&
+                        insightsTools9BViewModel != null &&
+                        insightsTools9CViewModel != null -> {
                         MainAppContent(
                             channelViewModel = channelViewModel,
                             researchViewModel = researchViewModel,
@@ -195,6 +205,9 @@ class MainActivity : ComponentActivity() {
                             pipelineViewModel = pipelineViewModel,
                             analyticsViewModel = analyticsViewModel,
                             commentsViewModel = commentsViewModel,
+                            insightsToolsViewModel = insightsToolsViewModel,
+                            insightsTools9BViewModel = insightsTools9BViewModel,
+                            insightsTools9CViewModel = insightsTools9CViewModel,
                             securePrefs = securePrefs,
                             onOpenDebugReport = if (BuildConfig.DEBUG) {
                                 { showDebugStartupReport = true }
@@ -374,6 +387,9 @@ fun MainAppContent(
     pipelineViewModel: PipelineViewModel,
     analyticsViewModel: AnalyticsViewModel,
     commentsViewModel: CommentsViewModel,
+    insightsToolsViewModel: InsightsToolsViewModel,
+    insightsTools9BViewModel: InsightsTools9BViewModel,
+    insightsTools9CViewModel: InsightsTools9CViewModel,
     securePrefs: SecurePrefs,
     onOpenDebugReport: (() -> Unit)? = null
 ) {
@@ -400,6 +416,9 @@ fun MainAppContent(
                             Icon(Icons.Default.BugReport, contentDescription = "Startup Report")
                         }
                     }
+                    IconButton(onClick = { navController.navigate(Screen.InsightsTools.route) }) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = "Insights & Tools")
+                    }
                     IconButton(onClick = { navController.navigate(Screen.Preflight.route) }) {
                         Icon(Icons.Default.FactCheck, contentDescription = "Pre-flight Diagnostics")
                     }
@@ -418,6 +437,7 @@ fun MainAppContent(
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             listOf(
+                                Screen.InsightsTools,
                                 Screen.Comments,
                                 Screen.Production,
                                 Screen.Scheduler,
@@ -514,6 +534,14 @@ fun MainAppContent(
                 )
             }
             composable(Screen.Comments.route) { CommentsScreen(commentsViewModel) }
+            composable(Screen.InsightsTools.route) {
+                InsightsToolsScreen(
+                    viewModel = insightsToolsViewModel,
+                    viewModel9B = insightsTools9BViewModel,
+                    viewModel9C = insightsTools9CViewModel,
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) }
+                )
+            }
             composable(Screen.Council.route) { CouncilScreen(councilViewModel) }
             composable(Screen.Analytics.route) { AnalyticsScreen(analyticsViewModel) }
             composable(Screen.Agents.route) { AgentsScreen(agentsViewModel) }
@@ -531,7 +559,15 @@ fun MainAppContent(
                     }
                 )
             }
-            composable(Screen.Settings.route) { SettingsScreen(securePrefs) }
+            composable(Screen.Settings.route) {
+                SettingsScreen(
+                    securePrefs = securePrefs,
+                    onOpenApiDiagnostics = {
+                        insightsToolsViewModel.selectTab(6)
+                        navController.navigate(Screen.InsightsTools.route)
+                    }
+                )
+            }
             composable(Screen.Logs.route) { LogsScreen() }
         }
     }

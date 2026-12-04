@@ -18,7 +18,10 @@ data class KeyTestResult(
     val label: String,
     val maskedKey: String,
     val status: String,
-    val detail: String
+    val detail: String,
+    val httpCode: Int = 0,
+    val latencyMs: Long = 0L,
+    val quotaHint: String = ""
 )
 
 data class SignInTestResult(
@@ -38,10 +41,12 @@ object KeyHealthTester {
         if (cleanKey.isEmpty()) {
             return@withContext KeyTestResult(
                 entry.id, entry.provider, entry.label, masked,
-                ApiKeyEntry.STATUS_INVALID, "Key missing"
+                ApiKeyEntry.STATUS_INVALID, "Key missing",
+                httpCode = 0, latencyMs = 0L, quotaHint = "Add key in Settings"
             )
         }
 
+        val startMs = System.currentTimeMillis()
         try {
             val request = when (entry.provider) {
                 ApiProvider.GEMINI.id -> {
@@ -84,12 +89,20 @@ object KeyHealthTester {
                         .get()
                         .build()
                 }
+                ApiProvider.HUGGINGFACE.id -> {
+                    Request.Builder()
+                        .url("https://huggingface.co/api/whoami-v2")
+                        .addHeader("Authorization", "Bearer $cleanKey")
+                        .get()
+                        .build()
+                }
                 ApiProvider.CUSTOM.id -> {
                     val base = entry.baseUrl.trim().trimEnd('/')
                     if (base.isEmpty() || (!base.startsWith("http://") && !base.startsWith("https://"))) {
                         return@withContext KeyTestResult(
                             entry.id, entry.provider, entry.label, masked,
-                            ApiKeyEntry.STATUS_INVALID, "Invalid Base URL"
+                            ApiKeyEntry.STATUS_INVALID, "Invalid Base URL",
+                            httpCode = 0, latencyMs = 0L, quotaHint = "Use https://... URL"
                         )
                     }
                     Request.Builder()
@@ -107,35 +120,64 @@ object KeyHealthTester {
             }
 
             client.newCall(request).execute().use { response ->
+                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val code = response.code
-                val bodySnippet = try { response.body?.string()?.take(200).orEmpty() } catch (_: Exception) { "" }
+                val bodySnippet = SecurePrefs.redactRegexSecrets(
+                    try { response.body?.string()?.take(250).orEmpty() } catch (_: Exception) { "" }
+                ).replace(cleanKey, masked)
+                val remaining = response.header("x-ratelimit-remaining-requests")
+                    ?: response.header("x-ratelimit-remaining")
+                    ?: ""
+                val quotaHint = when {
+                    remaining.isNotBlank() -> "Remaining rate limit: $remaining"
+                    code == 429 -> "Rate limit / 15-min cooldown triggered"
+                    code == 403 && bodySnippet.contains("quota", ignoreCase = true) -> "Daily quota exceeded — switch/rotate key"
+                    code in 200..299 && entry.provider == ApiProvider.YOUTUBE.id -> "Active (Read/Search 10,000u/day quota)"
+                    code in 200..299 -> "Active (${latency}ms)"
+                    else -> bodySnippet.take(120)
+                }
+
                 val (status, detail) = when {
-                    code in 200..299 -> ApiKeyEntry.STATUS_OK to "HTTP $code (OK)"
+                    code in 200..299 -> ApiKeyEntry.STATUS_OK to "HTTP $code (${latency}ms)"
                     code == 429 || (code == 403 && bodySnippet.contains("quota", ignoreCase = true)) || code == 402 -> {
                         val nextStatus = if (entry.provider == ApiProvider.GEMINI.id) {
                             ApiKeyEntry.STATUS_COOLDOWN
                         } else {
                             ApiKeyEntry.STATUS_QUOTA
                         }
-                        nextStatus to "HTTP $code (Quota/Rate Limit)"
+                        nextStatus to "HTTP $code Quota/Rate Limit (${latency}ms)"
                     }
                     code == 400 || code == 401 || code == 403 -> {
-                        ApiKeyEntry.STATUS_INVALID to "HTTP $code (Invalid/Unauthorized)"
+                        ApiKeyEntry.STATUS_INVALID to "HTTP $code Unauthorized/Invalid (${latency}ms)"
                     }
                     else -> {
-                        ApiKeyEntry.STATUS_INVALID to "HTTP $code"
+                        ApiKeyEntry.STATUS_INVALID to "HTTP $code (${latency}ms)"
                     }
                 }
-                KeyTestResult(entry.id, entry.provider, entry.label, masked, status, detail)
+                KeyTestResult(
+                    keyId = entry.id,
+                    provider = entry.provider,
+                    label = entry.label,
+                    maskedKey = masked,
+                    status = status,
+                    detail = detail,
+                    httpCode = code,
+                    latencyMs = latency,
+                    quotaHint = quotaHint
+                )
             }
         } catch (e: Exception) {
+            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
             KeyTestResult(
-                entry.id,
-                entry.provider,
-                entry.label,
-                masked,
-                ApiKeyEntry.STATUS_INVALID,
-                "Network Error: ${e.javaClass.simpleName}"
+                keyId = entry.id,
+                provider = entry.provider,
+                label = entry.label,
+                maskedKey = masked,
+                status = ApiKeyEntry.STATUS_INVALID,
+                detail = "Network Error (${latency}ms): ${e.javaClass.simpleName}",
+                httpCode = 0,
+                latencyMs = latency,
+                quotaHint = SecurePrefs.redactRegexSecrets(e.localizedMessage ?: "Connection failed")
             )
         }
     }

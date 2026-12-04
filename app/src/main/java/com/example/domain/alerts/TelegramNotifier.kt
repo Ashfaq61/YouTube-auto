@@ -16,7 +16,7 @@ class TelegramNotifier(private val botToken: String, private val chatId: String)
             val url = "https://api.telegram.org/bot$botToken/sendMessage"
             val json = JSONObject().apply {
                 put("chat_id", chatId)
-                put("text", "🤖 YT AutoPilot 2 Alert:\n$message")
+                put("text", "🤖 Toon Pilot Alert:\n$message")
             }
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val request = Request.Builder().url(url).post(body).build()

@@ -202,4 +202,107 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAnalystReport(report: AnalystReportEntity): Long
+
+    // Phase 9A: Watchlist Channels, Daily Watchlist Snapshots, Video Intelligence, Competitor Reports
+    @Query("SELECT * FROM watchlist_channels WHERE channelId = :channelId ORDER BY lastSyncedAt DESC")
+    fun getWatchlistForChannel(channelId: Long): Flow<List<WatchlistChannelEntity>>
+
+    @Query("SELECT * FROM watchlist_channels ORDER BY lastSyncedAt DESC")
+    suspend fun getAllWatchlistOnce(): List<WatchlistChannelEntity>
+
+    @Query("SELECT * FROM watchlist_channels WHERE channelId = :channelId AND youtubeChannelId = :ytChannelId LIMIT 1")
+    suspend fun getWatchlistByYoutubeId(channelId: Long, ytChannelId: String): WatchlistChannelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWatchlistChannel(item: WatchlistChannelEntity): Long
+
+    @Update
+    suspend fun updateWatchlistChannel(item: WatchlistChannelEntity)
+
+    @Delete
+    suspend fun deleteWatchlistChannel(item: WatchlistChannelEntity)
+
+    @Query("SELECT * FROM watchlist_snapshots WHERE youtubeChannelId = :ytChannelId AND channelId = :channelId ORDER BY dateIso ASC")
+    fun getWatchlistSnapshots(channelId: Long, ytChannelId: String): Flow<List<WatchlistSnapshotEntity>>
+
+    @Query("SELECT * FROM watchlist_snapshots WHERE youtubeChannelId = :ytChannelId AND channelId = :channelId ORDER BY dateIso ASC")
+    suspend fun getWatchlistSnapshotsOnce(channelId: Long, ytChannelId: String): List<WatchlistSnapshotEntity>
+
+    @Query("DELETE FROM watchlist_snapshots WHERE channelId = :channelId AND youtubeChannelId = :ytChannelId AND dateIso = :dateIso")
+    suspend fun deleteWatchlistSnapshotForDate(channelId: Long, ytChannelId: String, dateIso: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWatchlistSnapshot(snapshot: WatchlistSnapshotEntity): Long
+
+    @Query("SELECT * FROM video_intelligence WHERE channelId = :channelId ORDER BY analyzedAt DESC")
+    fun getVideoIntelligenceForChannel(channelId: Long): Flow<List<VideoIntelligenceEntity>>
+
+    @Query("SELECT * FROM video_intelligence WHERE channelId = :channelId AND videoId = :videoId LIMIT 1")
+    suspend fun getVideoIntelligenceByVideoId(channelId: Long, videoId: String): VideoIntelligenceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideoIntelligence(item: VideoIntelligenceEntity): Long
+
+    @Update
+    suspend fun updateVideoIntelligence(item: VideoIntelligenceEntity)
+
+    @Query("SELECT * FROM competitor_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    fun getCompetitorReportsForChannel(channelId: Long): Flow<List<CompetitorReportEntity>>
+
+    @Query("SELECT * FROM competitor_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    suspend fun getCompetitorReportsOnce(channelId: Long): List<CompetitorReportEntity>
+
+    @Query("SELECT * FROM watchlist_channels WHERE channelId = :channelId ORDER BY lastSyncedAt DESC")
+    suspend fun getWatchlistForChannelOnce(channelId: Long): List<WatchlistChannelEntity>
+
+    @Query("SELECT * FROM video_intelligence WHERE channelId = :channelId ORDER BY analyzedAt DESC")
+    suspend fun getVideoIntelligenceOnce(channelId: Long): List<VideoIntelligenceEntity>
+
+    @Query("SELECT * FROM analyst_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    suspend fun getAnalystReportsOnce(channelId: Long): List<AnalystReportEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCompetitorReport(report: CompetitorReportEntity): Long
+
+    // Phase 9B: SEO Packages, AI Assistant Messages, Saved Reports
+    @Query("SELECT * FROM seo_packages WHERE channelId = :channelId ORDER BY createdAt DESC")
+    fun getSeoPackagesForChannel(channelId: Long): Flow<List<SeoPackageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSeoPackage(pkg: SeoPackageEntity): Long
+
+    @Query("SELECT * FROM assistant_messages WHERE channelId = :channelId ORDER BY createdAt ASC")
+    fun getAssistantMessages(channelId: Long): Flow<List<AssistantMessageEntity>>
+
+    @Query("SELECT * FROM assistant_messages WHERE channelId = :channelId ORDER BY createdAt DESC LIMIT 12")
+    suspend fun getRecentAssistantMessagesOnce(channelId: Long): List<AssistantMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAssistantMessage(msg: AssistantMessageEntity): Long
+
+    @Query("DELETE FROM assistant_messages WHERE channelId = :channelId")
+    suspend fun clearAssistantMessages(channelId: Long)
+
+    @Query("SELECT * FROM saved_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    fun getSavedReportsForChannel(channelId: Long): Flow<List<SavedReportEntity>>
+
+    @Query("SELECT * FROM saved_reports WHERE channelId = :channelId ORDER BY createdAt DESC")
+    suspend fun getSavedReportsOnce(channelId: Long): List<SavedReportEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavedReport(report: SavedReportEntity): Long
+
+    // Phase 9C: Safe AI Tools Marketplace Review List
+    @Query("SELECT * FROM saved_marketplace_tools WHERE channelId = :channelId ORDER BY savedAt DESC")
+    fun getSavedMarketplaceTools(channelId: Long): Flow<List<SavedMarketplaceToolEntity>>
+
+    @Query("SELECT * FROM saved_marketplace_tools WHERE channelId = :channelId ORDER BY savedAt DESC")
+    suspend fun getSavedMarketplaceToolsOnce(channelId: Long): List<SavedMarketplaceToolEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavedMarketplaceTool(tool: SavedMarketplaceToolEntity): Long
+
+    @Delete
+    suspend fun deleteSavedMarketplaceTool(tool: SavedMarketplaceToolEntity)
 }
+

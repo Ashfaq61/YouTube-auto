@@ -18,7 +18,10 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(securePrefs: SecurePrefs) {
+fun SettingsScreen(
+    securePrefs: SecurePrefs,
+    onOpenApiDiagnostics: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -316,18 +319,32 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                         if (allTestResults.isNotEmpty()) {
                             HorizontalDivider()
                             allTestResults.forEach { r ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("${r.provider.uppercase()} (${r.label}: ${r.maskedKey})", style = MaterialTheme.typography.bodySmall)
-                                    Text(
-                                        "${r.status} - ${r.detail}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (r.status == ApiKeyEntry.STATUS_OK) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                    )
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${r.provider.uppercase()} (${r.label}: ${r.maskedKey})", style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            "${r.status} • ${r.detail}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (r.status == ApiKeyEntry.STATUS_OK) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (r.quotaHint.isNotBlank()) {
+                                        Text(r.quotaHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenApiDiagnostics,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("API Status Dashboard & Diagnostics کھولیں")
                         }
                     }
                 }
@@ -399,6 +416,12 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                                 if (provider == ApiProvider.YOUTUBE) {
                                     Text(
                                         "نوٹ: صرف Read/Search کے لیے؛ اپلوڈ OAuth سے ہوتا ہے",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else if (provider == ApiProvider.HUGGINGFACE) {
+                                    Text(
+                                        "نوٹ: Hugging Face Hub سرچ و ماڈل جائزہ کے لیے (آپشنل)",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.secondary
                                     )
@@ -519,7 +542,8 @@ fun SettingsScreen(securePrefs: SecurePrefs) {
                                                             singleTestMessage = "Testing ${entry.label}..."
                                                             val res = KeyHealthTester.testKey(entry)
                                                             securePrefs.reportKeyResult(entry.provider, entry.id, res.status, res.detail)
-                                                            singleTestMessage = "${entry.label}: ${res.status} (${res.detail})"
+                                                            val hintPart = if (res.quotaHint.isNotBlank()) " • ${res.quotaHint}" else ""
+                                                            singleTestMessage = "${entry.label}: ${res.status} (${res.detail}$hintPart)"
                                                             refreshTrigger++
                                                         }
                                                     }

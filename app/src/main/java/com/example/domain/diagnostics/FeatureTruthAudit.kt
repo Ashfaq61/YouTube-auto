@@ -113,6 +113,63 @@ object FeatureTruthAudit {
             filePaths = "domain/pipeline/HealerService.kt, data/worker/VerificationWorker.kt, ui/screens/ChannelsScreen.kt",
             whatWorksUrdu = "اپلوڈ کے بعد LIVE ویڈیوز کی YouTube اسٹیٹس/پرائیویسی تصدیق اور 30 منٹ سے زیادہ رکی جابز کی خودکار بحالی (Retry دستیاب) کام کرتی ہے۔",
             whatIsMissingUrdu = "کچھ نہیں۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Channel Analyzer & Watchlist Snapshots (Phase 9A)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "data/insights/YouTubeInsightsParser.kt, data/insights/InsightsRepository.kt, data/worker/WatchlistSnapshotWorker.kt, ui/screens/ChannelAnalyzerTab.kt",
+            whatWorksUrdu = "ہینڈل/@URL/UC ID پارسنگ، پبلک اسٹیٹس، تازہ اپلوڈز، آؤٹ لائر اسکور، Shorts/Long تقسیم، واچ لسٹ اور روزانہ Room اسنیپ شاٹس (گراف >= 2 دن پر) کام کرتے ہیں۔",
+            whatIsMissingUrdu = "پبلک تجزیہ صرف YouTube Data API Key سے چلتا ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Video Intelligence, SEO Audit & Apply (Phase 9A)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "data/insights/YouTubeInsightsParser.kt, data/insights/InsightsRepository.kt, ui/screens/VideoIntelligenceTab.kt",
+            whatWorksUrdu = "100 پوائنٹس SEO روبرک آڈٹ، فی گھنٹہ رفتار، AI کونسل تجاویز (اردو/انگریزی/رومن اردو)، Copy/Share اور تصدیق کے بعد OAuth videos.update کام کرتا ہے۔",
+            whatIsMissingUrdu = "اپنی ویڈیو پر اپلائی کرنے کے لیے OAuth (force-ssl) ٹوکن درکار ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Competitor & Trending Intelligence (Phase 9A)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "data/insights/YouTubeInsightsParser.kt, data/insights/InsightsRepository.kt, ui/screens/CompetitorIntelTab.kt",
+            whatWorksUrdu = "حریف چینلز کا موازنہ، ٹائٹل پیٹرنز، پبلش رفتار، mostPopular علاقائی ٹرینڈنگ، اور اصل سورس لنکس کے ساتھ Opportunity رپورٹ Room میں محفوظ ہوتی ہے۔",
+            whatIsMissingUrdu = "YouTube Data API Key درکار ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "AI SEO Engine & Pipeline Link (Phase 9B)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/seo/SEOAgent.kt, ui/screens/SeoEngineTab.kt",
+            whatWorksUrdu = "YouTube Autocomplete، حریف کی ورڈ گیپ، AI کونسل سے 3-10 عنوانات، تفصیل، اردو/انگریزی/رومن اردو کی ورڈز اور اگلی Pipeline جاب سے براہِ راست لنک موجود ہے۔",
+            whatIsMissingUrdu = "AI کلید درکار ہے؛ کوئی فرضی سرچ والیوم نہیں دکھایا جاتا۔"
+        ),
+        FeatureTruthItem(
+            featureName = "AI Assistant Chat with Room Citations (Phase 9B)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/assistant/AssistantAgent.kt, ui/screens/AiAssistantTab.kt",
+            whatWorksUrdu = "اردو/انگریزی/رومن اردو چیٹ جو Room کے اصل چینلز، اسنیپ شاٹس، ویڈیوز اور جابز سے حوالوں کے ساتھ جواب دیتی ہے اور صرف صارف کے confirm بٹن پر ایکشن شروع کرتی ہے۔",
+            whatIsMissingUrdu = "AI پرووائیڈر کلید نہ ہونے پر لوکل Room حقائق اور واضح 'Not connected' وجہ دکھاتی ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Urdu Nastaliq PDF, CSV & Scheduled Reports (Phase 9B)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/reports/ReportBuilder.kt, domain/reports/PdfReportExporter.kt, data/worker/ScheduledReportWorker.kt, ui/screens/ReportsTab.kt",
+            whatWorksUrdu = "Daily/Weekly/Monthly/Comparison/SEO/Competitor/Monetization رپورٹس Room سے بنتی ہیں، Noto Nastaliq Urdu RTL فونٹ کے ساتھ PdfDocument و CSV FileProvider سے شیئر ہوتی ہیں اور WorkManager/Telegram الرٹ چلتا ہے۔",
+            whatIsMissingUrdu = "کچھ نہیں۔"
+        ),
+        FeatureTruthItem(
+            featureName = "API Status Dashboard, Connection Diagnostics & Hugging Face Token (Phase 9C)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/diagnostics/ApiDiagnosticsEngine.kt, data/secure/KeyHealthTester.kt, data/secure/SecurePrefs.kt, ui/screens/ApiHealthDiagnosticsTab.kt, ui/screens/SettingsScreen.kt",
+            whatWorksUrdu = "تمام پرووائیڈرز بشمول Hugging Face کے لیے سبز/امبر/سرخ اسٹیٹس، HTTP کوڈ و لیٹنسی (ms)، کوٹہ اشارے، انٹرنیٹ/DNS/TLS/کلاک/OAuth Scopes تشخیص، اور Redacted رپورٹ کاپی شامل ہے۔",
+            whatIsMissingUrdu = "کچھ نہیں۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Safe AI Tools Marketplace (Review-Only, Zero Auto-Exec) (Phase 9C)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/marketplace/AiToolsMarketplaceRepository.kt, ui/screens/AiToolsMarketplaceTab.kt, data/local/Phase9Entities.kt",
+            whatWorksUrdu = "GitHub REST اور Hugging Face Hub پر سرچ، SPDX لائسنس کمرشل سیفٹی، Desktop-Only انتباہ، Read-Only AI README خلاصہ، Tools to Review بک مارکس اور براؤزر لنک موجود ہیں؛ کوئی کوڈ خودکار ڈاؤن لوڈ یا رن نہیں ہوتا۔",
+            whatIsMissingUrdu = "کچھ نہیں۔"
         )
     )
 }
+

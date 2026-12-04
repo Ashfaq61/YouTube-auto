@@ -20,6 +20,7 @@ enum class ApiProvider(
     DEEPSEEK("deepseek", "DeepSeek"),
     MISTRAL("mistral", "Mistral"),
     YOUTUBE("youtube", "YouTube Data API", isAiProvider = false),
+    HUGGINGFACE("huggingface", "Hugging Face", isAiProvider = false),
     CUSTOM("custom", "Custom OpenAI-Compatible");
 
     companion object {
@@ -171,6 +172,24 @@ class SecurePrefs(context: Context) {
         get() = try { sharedPreferences.getInt("evergreen_mix_percent", 70).coerceIn(0, 100) } catch (_: Exception) { 70 }
         set(value) {
             try { sharedPreferences.edit().putInt("evergreen_mix_percent", value.coerceIn(0, 100)).apply() } catch (_: Exception) {}
+        }
+
+    var telegramBotToken: String
+        get() = try { sharedPreferences.getString("telegram_bot_token", "")?.trim().orEmpty() } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("telegram_bot_token", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var telegramChatId: String
+        get() = try { sharedPreferences.getString("telegram_chat_id", "")?.trim().orEmpty() } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("telegram_chat_id", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var scheduledReportsEnabled: Boolean
+        get() = try { sharedPreferences.getBoolean("scheduled_reports_enabled", false) } catch (_: Exception) { false }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("scheduled_reports_enabled", value).apply() } catch (_: Exception) {}
         }
 
     var reviewMode: String
@@ -490,8 +509,8 @@ class SecurePrefs(context: Context) {
                 }
             }
             sharedPreferences.all.forEach { (k, v) ->
-                if (k.startsWith("oauth_token_") && v is String && v.length > 6) {
-                    result = result.replace(v, "ya29.••••REDACTED")
+                if ((k.startsWith("oauth_token_") || k == "telegram_bot_token") && v is String && v.length > 6) {
+                    result = result.replace(v, "••••REDACTED")
                 }
             }
             result = redactRegexSecrets(result)
@@ -516,6 +535,7 @@ class SecurePrefs(context: Context) {
                 .replace(Regex("1//[0-9A-Za-z._-]{12,}"), "1//••••REDACTED")
                 .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
                 .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
+                .replace(Regex("hf_[0-9A-Za-z]{16,}"), "hf_••••REDACTED")
                 .replace(Regex("Bearer\\s+[0-9A-Za-z._-]{12,}"), "Bearer ••••REDACTED")
         }
 
