@@ -537,6 +537,20 @@ fun PostingHealthScreen(
                                 )
                             }
 
+                            if (lastFailed.actualImageModelId.isNotBlank() || lastFailed.renderModeUsed.isNotBlank()) {
+                                Text(
+                                    "Engine: ${lastFailed.renderModeUsed} • Status: ${lastFailed.inferenceStatus.ifBlank { lastFailed.status }} • Provider: ${lastFailed.providerName.ifBlank { "NONE" }}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                if (lastFailed.actualImageModelId.isNotBlank() || lastFailed.actualVideoModelId.isNotBlank()) {
+                                    Text(
+                                        "Models: ${lastFailed.actualImageModelId} / ${lastFailed.actualVideoModelId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -599,19 +613,41 @@ private fun ApprovalJobCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Badge(
-                    containerColor = if (job.renderModeUsed == "FREE_AI_KEYFRAME") {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.tertiary
+                    containerColor = when (job.renderModeUsed) {
+                        "FREE_AI_VIDEO", "FREE_AI_KEYFRAME", "AI_ILLUSTRATED" -> MaterialTheme.colorScheme.primary
+                        "FREE_AI_FAILED" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.tertiary
                     },
                     modifier = Modifier.testTag("approval_mode_badge_${job.id}")
                 ) {
-                    Text("Mode used: ${job.renderModeUsed.ifBlank { "RIG_SILENT" }}")
+                    Text("Mode used: ${job.renderModeUsed.ifBlank { "AI_ILLUSTRATED" }}")
+                }
+            }
+            if (job.actualImageModelId.isNotBlank() || job.actualVideoModelId.isNotBlank() || job.providerName.isNotBlank()) {
+                val tsText = if (job.generationTimestampMs > 0L) {
+                    SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault()).format(Date(job.generationTimestampMs))
+                } else {
+                    "N/A"
+                }
+                Text(
+                    "Job #${job.id} • Status=${job.inferenceStatus.ifBlank { job.status }} • Provider=${job.providerName} (${job.gpuExecutionProvider})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "Models: ${job.actualImageModelId} + ${job.actualVideoModelId} • Time: $tsText",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                if (job.imageOutputFilenames.isNotBlank()) {
+                    Text("Images: ${job.imageOutputFilenames}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (job.videoOutputFilenames.isNotBlank()) {
+                    Text("Videos: ${job.videoOutputFilenames}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (job.fallbackReason.isNotBlank()) {
                 Text(
-                    "Fallback reason: ${job.fallbackReason}",
+                    "Detail / Failure reason: ${job.fallbackReason}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("approval_fallback_reason_${job.id}")

@@ -40,9 +40,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ClipEntity::class,
         InstinctEntity::class,
         FreeAiJobEntity::class,
-        FreeAiModelCacheEntity::class
+        FreeAiModelCacheEntity::class,
+        BrowserBookmarkEntity::class,
+        BrowserHistoryEntity::class,
+        BrowserDownloadEntity::class,
+        VideoWebsiteDirectoryEntity::class,
+        WebOperatorTaskEntity::class,
+        WebOperatorAuditEntity::class,
+        WebLibraryVideoEntity::class,
+        CinematicProjectEntity::class,
+        CinematicAssetEntity::class,
+        CinematicSourceEntity::class
     ],
-    version = 12,
+    version = 16,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -606,6 +616,225 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `actualImageModelId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `actualVideoModelId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `providerName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `gpuExecutionProvider` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `imageOutputFilenames` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `videoOutputFilenames` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `generationTimestampMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `inferenceStatus` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `renderLogs` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `free_ai_jobs` ADD COLUMN `providerUsedHardware` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `free_ai_jobs` ADD COLUMN `executionLog` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_bookmarks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `tabId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `visitedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_downloads` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `filename` TEXT NOT NULL,
+                        `localPath` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `bytesDownloaded` INTEGER NOT NULL,
+                        `totalBytes` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `sourceDomain` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_sites` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `domain` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `freeTierAvailable` INTEGER NOT NULL,
+                        `freeTierLimitSummary` TEXT NOT NULL,
+                        `hasWatermark` INTEGER NOT NULL,
+                        `maxResolution` TEXT NOT NULL,
+                        `downloadAvailable` INTEGER NOT NULL,
+                        `commercialRightsNote` TEXT NOT NULL,
+                        `apiAvailable` INTEGER NOT NULL,
+                        `loginRequired` INTEGER NOT NULL,
+                        `tosSummary` TEXT NOT NULL,
+                        `qualityScore` INTEGER NOT NULL,
+                        `verificationStatus` TEXT NOT NULL,
+                        `isUserPermitted` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `lastCheckedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_tasks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `taskPrompt` TEXT NOT NULL,
+                        `gagTitle` TEXT NOT NULL,
+                        `autonomyMode` TEXT NOT NULL,
+                        `currentStepIndex` INTEGER NOT NULL,
+                        `currentStepName` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `selectedWebsiteDomain` TEXT NOT NULL,
+                        `attemptedDomainsJson` TEXT NOT NULL,
+                        `gagScriptJson` TEXT NOT NULL,
+                        `downloadedVideoPath` TEXT NOT NULL,
+                        `queueJobId` INTEGER NOT NULL,
+                        `youtubeVideoId` TEXT NOT NULL,
+                        `lastActionSummary` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `maxRetries` INTEGER NOT NULL,
+                        `checkpointJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_operator_audit` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER NOT NULL,
+                        `domain` TEXT NOT NULL,
+                        `actionType` TEXT NOT NULL,
+                        `targetSelectorOrCoords` TEXT NOT NULL,
+                        `policyDecision` TEXT NOT NULL,
+                        `detail` TEXT NOT NULL,
+                        `screenshotPath` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `web_operator_sites` ADD COLUMN `freeExportOptions` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `web_library_videos` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `taskId` INTEGER NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `gagTitle` TEXT NOT NULL,
+                        `websiteDomain` TEXT NOT NULL,
+                        `generationJobId` TEXT NOT NULL,
+                        `modelOrProvider` TEXT NOT NULL,
+                        `thumbnailPath` TEXT NOT NULL,
+                        `mp4FilePath` TEXT NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `fileSizeBytes` INTEGER NOT NULL,
+                        `licenseInfo` TEXT NOT NULL,
+                        `jobLogs` TEXT NOT NULL,
+                        `queueJobId` INTEGER NOT NULL,
+                        `youtubeApprovalState` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cinematic_projects` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `genreMode` TEXT NOT NULL,
+                        `visualLook` TEXT NOT NULL,
+                        `scriptJson` TEXT NOT NULL,
+                        `beatsMd` TEXT NOT NULL,
+                        `factNotesMd` TEXT NOT NULL,
+                        `renderPreset` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `localProjectDir` TEXT NOT NULL,
+                        `outputMp4Path` TEXT NOT NULL,
+                        `contactSheetPath` TEXT NOT NULL,
+                        `srtPath` TEXT NOT NULL,
+                        `creditsPath` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cinematic_assets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `projectId` INTEGER NOT NULL,
+                        `assetKey` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `commonsFilename` TEXT NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `credit` TEXT NOT NULL,
+                        `license` TEXT NOT NULL,
+                        `isCommercialVerified` INTEGER NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cinematic_sources` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `projectId` INTEGER NOT NULL,
+                        `claimIndex` INTEGER NOT NULL,
+                        `claimText` TEXT NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `archiveName` TEXT NOT NULL,
+                        `verifiedDate` TEXT NOT NULL,
+                        `factStatus` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -624,7 +853,11 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13,
+                        MIGRATION_13_14,
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     .build()
                 INSTANCE = instance

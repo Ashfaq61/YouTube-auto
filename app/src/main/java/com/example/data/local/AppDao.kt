@@ -425,6 +425,134 @@ interface AppDao {
 
     @Delete
     suspend fun deleteModelCacheEntry(entry: FreeAiModelCacheEntity)
+
+    // AI Web Operator (v14)
+    @Query("SELECT * FROM web_operator_bookmarks ORDER BY createdAt DESC")
+    fun getAllBrowserBookmarks(): Flow<List<BrowserBookmarkEntity>>
+
+    @Query("SELECT * FROM web_operator_bookmarks WHERE url = :url LIMIT 1")
+    suspend fun getBrowserBookmarkByUrl(url: String): BrowserBookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBrowserBookmark(bookmark: BrowserBookmarkEntity): Long
+
+    @Delete
+    suspend fun deleteBrowserBookmark(bookmark: BrowserBookmarkEntity)
+
+    @Query("SELECT * FROM web_operator_history ORDER BY visitedAt DESC LIMIT 150")
+    fun getBrowserHistory(): Flow<List<BrowserHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBrowserHistory(item: BrowserHistoryEntity): Long
+
+    @Query("DELETE FROM web_operator_history")
+    suspend fun clearBrowserHistory()
+
+    @Query("SELECT * FROM web_operator_downloads ORDER BY updatedAt DESC LIMIT 100")
+    fun getAllBrowserDownloads(): Flow<List<BrowserDownloadEntity>>
+
+    @Query("SELECT * FROM web_operator_downloads ORDER BY updatedAt DESC LIMIT 100")
+    suspend fun getAllBrowserDownloadsOnce(): List<BrowserDownloadEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBrowserDownload(download: BrowserDownloadEntity): Long
+
+    @Update
+    suspend fun updateBrowserDownload(download: BrowserDownloadEntity)
+
+    @Query("SELECT * FROM web_operator_sites ORDER BY qualityScore DESC, lastCheckedAt DESC")
+    fun getAllVideoWebsites(): Flow<List<VideoWebsiteDirectoryEntity>>
+
+    @Query("SELECT * FROM web_operator_sites ORDER BY qualityScore DESC, lastCheckedAt DESC")
+    suspend fun getAllVideoWebsitesOnce(): List<VideoWebsiteDirectoryEntity>
+
+    @Query("SELECT * FROM web_operator_sites WHERE domain = :domain LIMIT 1")
+    suspend fun getVideoWebsiteByDomain(domain: String): VideoWebsiteDirectoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVideoWebsite(site: VideoWebsiteDirectoryEntity): Long
+
+    @Update
+    suspend fun updateVideoWebsite(site: VideoWebsiteDirectoryEntity)
+
+    @Query("SELECT * FROM web_operator_tasks ORDER BY updatedAt DESC LIMIT 100")
+    fun getAllWebOperatorTasks(): Flow<List<WebOperatorTaskEntity>>
+
+    @Query("SELECT * FROM web_operator_tasks ORDER BY updatedAt DESC LIMIT 100")
+    suspend fun getAllWebOperatorTasksOnce(): List<WebOperatorTaskEntity>
+
+    @Query("SELECT * FROM web_operator_tasks WHERE status IN ('QUEUED', 'RUNNING', 'PAUSED') ORDER BY updatedAt ASC")
+    suspend fun getResumableWebOperatorTasksOnce(): List<WebOperatorTaskEntity>
+
+    @Query("SELECT * FROM web_operator_tasks WHERE id = :taskId LIMIT 1")
+    suspend fun getWebOperatorTaskById(taskId: Long): WebOperatorTaskEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWebOperatorTask(task: WebOperatorTaskEntity): Long
+
+    @Update
+    suspend fun updateWebOperatorTask(task: WebOperatorTaskEntity)
+
+    @Query("SELECT * FROM web_operator_audit ORDER BY createdAt DESC LIMIT 250")
+    fun getWebOperatorAuditLogs(): Flow<List<WebOperatorAuditEntity>>
+
+    @Query("SELECT * FROM web_operator_audit WHERE taskId = :taskId ORDER BY createdAt DESC LIMIT 200")
+    suspend fun getWebOperatorAuditLogsForTaskOnce(taskId: Long): List<WebOperatorAuditEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun appendWebOperatorAudit(entry: WebOperatorAuditEntity): Long
+
+    // AI Web Browser Video Library (v15)
+    @Query("SELECT * FROM web_library_videos ORDER BY createdAt DESC LIMIT 100")
+    fun getAllWebLibraryVideos(): Flow<List<WebLibraryVideoEntity>>
+
+    @Query("SELECT * FROM web_library_videos ORDER BY createdAt DESC LIMIT 100")
+    suspend fun getAllWebLibraryVideosOnce(): List<WebLibraryVideoEntity>
+
+    @Query("SELECT * FROM web_library_videos WHERE id = :id LIMIT 1")
+    suspend fun getWebLibraryVideoById(id: Long): WebLibraryVideoEntity?
+
+    @Query("SELECT * FROM web_library_videos WHERE queueJobId = :queueJobId LIMIT 1")
+    suspend fun getWebLibraryVideoByQueueJobId(queueJobId: Long): WebLibraryVideoEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWebLibraryVideo(video: WebLibraryVideoEntity): Long
+
+    @Update
+    suspend fun updateWebLibraryVideo(video: WebLibraryVideoEntity)
+
+    @Delete
+    suspend fun deleteWebLibraryVideo(video: WebLibraryVideoEntity)
+
+    // Cinematic Film Studio (v16)
+    @Query("SELECT * FROM cinematic_projects ORDER BY updatedAt DESC LIMIT 100")
+    fun getAllCinematicProjects(): Flow<List<CinematicProjectEntity>>
+
+    @Query("SELECT * FROM cinematic_projects WHERE id = :id LIMIT 1")
+    suspend fun getCinematicProjectById(id: Long): CinematicProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCinematicProject(project: CinematicProjectEntity): Long
+
+    @Update
+    suspend fun updateCinematicProject(project: CinematicProjectEntity)
+
+    @Delete
+    suspend fun deleteCinematicProject(project: CinematicProjectEntity)
+
+    @Query("SELECT * FROM cinematic_assets WHERE projectId = :projectId")
+    fun getAssetsForProject(projectId: Long): Flow<List<CinematicAssetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCinematicAsset(asset: CinematicAssetEntity): Long
+
+    @Query("SELECT * FROM cinematic_sources WHERE projectId = :projectId")
+    fun getSourcesForProject(projectId: Long): Flow<List<CinematicSourceEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCinematicSource(source: CinematicSourceEntity): Long
 }
+
+
 
 

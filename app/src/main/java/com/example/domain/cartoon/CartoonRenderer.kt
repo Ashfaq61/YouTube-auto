@@ -1,16 +1,26 @@
 package com.example.domain.cartoon
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import com.example.domain.freeai.AiIllustratedVideoComposer
+import com.example.domain.freeai.AiProductionExecutionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.sin
 
 data class CartoonRenderResult(
     val mp4File: File,
@@ -50,6 +60,393 @@ class CartoonRenderer(private val context: Context) {
     private val voiceEngine = UrduVoiceLipSyncEngine(context)
     private val drawer = LayeredCartoonCanvasDrawer()
     private val subtitleRenderer = UrduSubtitleRenderer(context)
+
+    /**
+     * Composes genuine AI-generated PNG keyframes (Z-Image-Turbo) + Wan 2.2 MP4 frames
+     * with -18 LUFS original music + synchronized SFX into full-bleed H.264/AAC MP4.
+     * Strictly NEVER invokes LayeredCartoonCanvasDrawer, RigAnimator, or SilentComedyRasterizer.
+     */
+    suspend fun renderAiIllustratedMp4(
+        script: SilentGagScriptJson,
+        aiExecution: AiProductionExecutionResult,
+        outputMp4File: File,
+        contactSheetFile: File,
+        workDir: File,
+        fps: Int = 18,
+        onProgress: suspend (percent: Int, stageUrdu: String) -> Unit = { _, _ -> }
+    ): SilentComedyRenderResult = withContext(Dispatchers.IO) {
+        workDir.mkdirs()
+        outputMp4File.parentFile?.mkdirs()
+        contactSheetFile.parentFile?.mkdirs()
+
+        val width = script.targetWidth()
+        val height = script.targetHeight()
+        val allImages = listOfNotNull(aiExecution.characterSheetFile) +
+            aiExecution.backgroundPlateFiles +
+            aiExecution.sceneKeyframeFiles
+        val allVideos = aiExecution.generatedVideoFiles
+
+        onProgress(5, "AI تصاویر اور Wan 2.2 ویڈیو کلپس کی تصدیق ہو رہی ہے...")
+        val preMix = ComedyAudioMixer.synthesizeAndMix(script)
+        val audioResult = preMix.getOrNull()
+
+        if (!aiExecution.success || audioResult == null) {
+            val failedGate = CartoonQualityGate.evaluateAiIllustratedProduction(
+                script = script,
+                modeUsed = aiExecution.modeUsed.ifBlank { "FREE_AI_FAILED" },
+                inferenceStatus = aiExecution.inferenceStatus,
+                actualImageModelId = aiExecution.actualImageModelId,
+                actualVideoModelId = aiExecution.actualVideoModelId,
+                providerName = aiExecution.providerName,
+                imageFiles = allImages,
+                videoFiles = allVideos,
+                contactSheetFile = contactSheetFile,
+                audioResult = audioResult,
+                mp4File = null,
+                verifyMp4Container = false
+            )
+            return@withContext SilentComedyRenderResult(
+                mp4File = outputMp4File,
+                contactSheetFile = contactSheetFile,
+                totalFrames = 0,
+                durationMs = 0L,
+                width = width,
+                height = height,
+                fps = fps,
+                audioSummary = audioResult,
+                qualityGate = failedGate,
+                modeUsed = "FREE_AI_FAILED",
+                fallbackReason = aiExecution.errorReason.ifBlank { preMix.exceptionOrNull()?.localizedMessage ?: "AI production failed" }
+            )
+        }
+
+        // Decode downloaded AI video motion frames + high-res AI keyframe PNGs
+        onProgress(15, "AI کی فریمز اور Wan 2.2 فریمز لوڈ ہو رہے ہیں...")
+        val decodedVideoFrames = extractFramesFromAiVideoClips(allVideos, maxFramesPerClip = 24)
+        val decodedKeyframes = (aiExecution.sceneKeyframeFiles + aiExecution.backgroundPlateFiles + listOfNotNull(aiExecution.characterSheetFile))
+            .mapNotNull { file ->
+                try { BitmapFactory.decodeFile(file.absolutePath) } catch (_: Exception) { null }
+            }
+        val visualPool = (decodedVideoFrames + decodedKeyframes).filter { it.width > 0 && it.height > 0 }
+
+        if (visualPool.isEmpty()) {
+            val failGate = CartoonQualityGate.evaluateAiIllustratedProduction(
+                script = script,
+                modeUsed = "FREE_AI_FAILED",
+                inferenceStatus = "FAILED_DECODE",
+                actualImageModelId = aiExecution.actualImageModelId,
+                actualVideoModelId = aiExecution.actualVideoModelId,
+                providerName = aiExecution.providerName,
+                imageFiles = allImages,
+                videoFiles = allVideos,
+                contactSheetFile = contactSheetFile,
+                audioResult = audioResult,
+                mp4File = null,
+                verifyMp4Container = false
+            )
+            return@withContext SilentComedyRenderResult(
+                mp4File = outputMp4File,
+                contactSheetFile = contactSheetFile,
+                totalFrames = 0,
+                durationMs = 0L,
+                width = width,
+                height = height,
+                fps = fps,
+                audioSummary = audioResult,
+                qualityGate = failGate,
+                modeUsed = "FREE_AI_FAILED",
+                fallbackReason = "Unable to decode any AI-generated PNG or MP4 frames via Android BitmapFactory/MediaMetadataRetriever."
+            )
+        }
+
+        // Build 4x3 Contact Sheet PNG strictly from actual AI frames
+        onProgress(24, "AI کانٹیکٹ شیٹ (4x3 PNG) تیار ہو رہی ہے...")
+        writeAiContactSheetBitmap(visualPool, contactSheetFile, isPortrait = height >= width)
+
+        val pcmFile = File(workDir, "ai_audio_${outputMp4File.nameWithoutExtension}.pcm")
+        val tempVideo = File(workDir, "ai_vid_${outputMp4File.name}")
+        val tempAudio = File(workDir, "ai_aud_${outputMp4File.name}")
+        pcmFile.writeBytes(audioResult.pcm16Mono)
+
+        val totalFrames = ((audioResult.durationMs / 1000.0) * fps).toInt().coerceAtLeast(fps * 6)
+        var actualWidth = width
+        var actualHeight = height
+
+        try {
+            val candidates = buildVideoSizeCandidates(width, height)
+            var lastErr: Exception? = null
+            var encodedPair: Pair<Int, Int>? = null
+            for ((w, h) in candidates) {
+                try {
+                    tempVideo.delete()
+                    val bitRate = if (w >= 1080 || h >= 1080) 3_200_000 else 1_800_000
+                    encodeAiIllustratedFramesVideo(
+                        visualFrames = visualPool,
+                        outFile = tempVideo,
+                        width = w,
+                        height = h,
+                        fps = fps,
+                        bitRate = bitRate,
+                        totalFrames = totalFrames
+                    ) { pct ->
+                        onProgress(28 + ((pct * 52) / 100), "AI کارٹون کمپوزیشن: $pct%")
+                    }
+                    encodedPair = w to h
+                    break
+                } catch (e: Exception) {
+                    lastErr = e
+                    try { tempVideo.delete() } catch (_: Exception) {}
+                }
+            }
+            if (encodedPair == null) {
+                throw lastErr ?: IllegalStateException("AI video MediaCodec encode failed.")
+            }
+            actualWidth = encodedPair.first
+            actualHeight = encodedPair.second
+
+            onProgress(84, "AAC آڈیو (-18 LUFS میوزک + SFX) مکسنگ جاری ہے...")
+            encodeAudioAac(pcmFile, tempAudio, audioResult.sampleRate)
+            muxVideoAndAudio(tempVideo, tempAudio, outputMp4File)
+        } finally {
+            try { tempVideo.delete() } catch (_: Exception) {}
+            try { tempAudio.delete() } catch (_: Exception) {}
+            try { pcmFile.delete() } catch (_: Exception) {}
+        }
+
+        onProgress(95, "Strict AI Quality Gate جانچ جاری ہے...")
+        val quality = CartoonQualityGate.evaluateAiIllustratedProduction(
+            script = script,
+            modeUsed = aiExecution.modeUsed,
+            inferenceStatus = aiExecution.inferenceStatus,
+            actualImageModelId = aiExecution.actualImageModelId,
+            actualVideoModelId = aiExecution.actualVideoModelId,
+            providerName = aiExecution.providerName,
+            imageFiles = allImages,
+            videoFiles = allVideos,
+            contactSheetFile = contactSheetFile,
+            audioResult = audioResult,
+            mp4File = outputMp4File,
+            verifyMp4Container = true
+        )
+
+        onProgress(100, if (quality.passed) "AI Illustrated MP4 مکمل اور منظور!" else "AI Quality Gate نے مسئلہ پکڑا")
+
+        SilentComedyRenderResult(
+            mp4File = outputMp4File,
+            contactSheetFile = contactSheetFile,
+            totalFrames = totalFrames,
+            durationMs = audioResult.durationMs,
+            width = actualWidth,
+            height = actualHeight,
+            fps = fps,
+            audioSummary = audioResult,
+            qualityGate = quality,
+            modeUsed = if (quality.passed) aiExecution.modeUsed else "FREE_AI_FAILED",
+            fallbackReason = if (quality.passed) "" else quality.blockingReasonsUrdu.joinToString(" | ")
+        )
+    }
+
+    private fun extractFramesFromAiVideoClips(videoFiles: List<File>, maxFramesPerClip: Int): List<Bitmap> {
+        val out = mutableListOf<Bitmap>()
+        videoFiles.forEach { file ->
+            if (!file.exists() || file.length() <= 1024L) return@forEach
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                if (durMs > 0L) {
+                    val count = maxFramesPerClip.coerceAtLeast(8)
+                    for (i in 0 until count) {
+                        val timeUs = ((i.toLong() * durMs * 1000L) / count).coerceAtLeast(0L)
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)?.let { bmp ->
+                            out.add(bmp)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { retriever.release() } catch (_: Exception) {}
+            }
+        }
+        return out
+    }
+
+    private fun writeAiContactSheetBitmap(frames: List<Bitmap>, outFile: File, isPortrait: Boolean) {
+        val tileW = if (isPortrait) 180 else 320
+        val tileH = if (isPortrait) 320 else 180
+        val sheet = Bitmap.createBitmap(tileW * 4, tileH * 3, Bitmap.Config.ARGB_8888)
+        val c = Canvas(sheet)
+        c.drawColor(Color.rgb(16, 20, 29))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        for (slot in 0 until 12) {
+            val bmp = frames[(slot * frames.size) / 12]
+            val col = slot % 4
+            val row = slot / 4
+            val x0 = col * tileW
+            val y0 = row * tileH
+            val matrix = computeCenterCropMatrix(bmp.width, bmp.height, tileW, tileH, 1.0f, 0f, 0f)
+            c.save()
+            c.translate(x0.toFloat(), y0.toFloat())
+            c.clipRect(0, 0, tileW, tileH)
+            c.drawBitmap(bmp, matrix, paint)
+            c.restore()
+        }
+        FileOutputStream(outFile).use { fos ->
+            sheet.compress(Bitmap.CompressFormat.PNG, 95, fos)
+        }
+        sheet.recycle()
+    }
+
+    private fun computeCenterCropMatrix(
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        zoom: Float,
+        panX: Float,
+        panY: Float
+    ): Matrix {
+        val baseScale = maxOf(dstW.toFloat() / srcW.coerceAtLeast(1), dstH.toFloat() / srcH.coerceAtLeast(1))
+        val scale = baseScale * zoom
+        val dx = (dstW - srcW * scale) * 0.5f + panX
+        val dy = (dstH - srcH * scale) * 0.5f + panY
+        return Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(dx, dy)
+        }
+    }
+
+    private suspend fun encodeAiIllustratedFramesVideo(
+        visualFrames: List<Bitmap>,
+        outFile: File,
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitRate: Int,
+        totalFrames: Int,
+        onFrameProgress: suspend (Int) -> Unit
+    ) {
+        var codec: MediaCodec? = null
+        var codecStarted = false
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var videoSamplesWritten = 0
+        var lastPtsUs = -1L
+        var completedCleanly = false
+
+        try {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface = codec.createInputSurface()
+            codec.start()
+            codecStarted = true
+
+            var outputFormat: MediaFormat? = null
+            var trackIndex = -1
+            val bufferInfo = MediaCodec.BufferInfo()
+            val sampleInfo = MediaCodec.BufferInfo()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+            fun drainVideo(endOfStream: Boolean) {
+                if (endOfStream) codec.signalEndOfInputStream()
+                var eosIdleLoops = 0
+                while (true) {
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) break
+                            if (++eosIdleLoops > 400) break
+                            Thread.sleep(5)
+                        }
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (outputFormat == null) outputFormat = codec.outputFormat
+                        }
+                        outIdx >= 0 -> {
+                            eosIdleLoops = 0
+                            val buf = codec.getOutputBuffer(outIdx)
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (buf != null && !isConfig && bufferInfo.size > 0) {
+                                val fmt = outputFormat ?: codec.outputFormat.also { outputFormat = it }
+                                if (!muxerStarted) {
+                                    muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { m ->
+                                        trackIndex = m.addTrack(fmt)
+                                        m.start()
+                                    }
+                                    muxerStarted = true
+                                }
+                                val targetPtsUs = (videoSamplesWritten.toLong() * 1_000_000L) / fps.coerceAtLeast(1)
+                                val safePtsUs = if (targetPtsUs > lastPtsUs) targetPtsUs else lastPtsUs + 1L
+                                lastPtsUs = safePtsUs
+                                buf.position(bufferInfo.offset)
+                                buf.limit(bufferInfo.offset + bufferInfo.size)
+                                val cleanFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                                sampleInfo.set(bufferInfo.offset, bufferInfo.size, safePtsUs, cleanFlags)
+                                muxer!!.writeSampleData(trackIndex, buf, sampleInfo)
+                                videoSamplesWritten++
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                        }
+                    }
+                }
+            }
+
+            val framesPerBeat = (totalFrames / visualFrames.size.coerceAtLeast(1)).coerceAtLeast(1)
+            for (frame in 0 until totalFrames) {
+                val segIdx = (frame / framesPerBeat).coerceIn(0, visualFrames.lastIndex)
+                val nextIdx = (segIdx + 1).coerceAtMost(visualFrames.lastIndex)
+                val segProgress = (frame % framesPerBeat).toFloat() / framesPerBeat.toFloat()
+                val bmpA = visualFrames[segIdx]
+                val bmpB = visualFrames[nextIdx]
+
+                val zoom = 1.03f + 0.08f * segProgress
+                val panX = (sin(frame * 0.08) * width * 0.015).toFloat()
+                val panY = (sin(frame * 0.05) * height * 0.010).toFloat()
+
+                val canvas = inputSurface.lockCanvas(null)
+                try {
+                    canvas.drawColor(Color.BLACK)
+                    paint.alpha = 255
+                    canvas.drawBitmap(bmpA, computeCenterCropMatrix(bmpA.width, bmpA.height, width, height, zoom, panX, panY), paint)
+                    if (segIdx != nextIdx && segProgress > 0.78f) {
+                        val fadeAlpha = (((segProgress - 0.78f) / 0.22f) * 255f).toInt().coerceIn(0, 255)
+                        paint.alpha = fadeAlpha
+                        canvas.drawBitmap(bmpB, computeCenterCropMatrix(bmpB.width, bmpB.height, width, height, 1.03f, -panX, panY), paint)
+                    }
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas)
+                }
+
+                drainVideo(false)
+                if (frame % fps == 0) {
+                    onFrameProgress(((frame * 100) / totalFrames).coerceIn(1, 99))
+                }
+            }
+            drainVideo(true)
+
+            if (!muxerStarted || videoSamplesWritten <= 0) {
+                throw IllegalStateException("AI Illustrated video encoder produced 0 frames.")
+            }
+            muxerStarted = false
+            muxer!!.stop()
+            completedCleanly = true
+        } finally {
+            if (codecStarted) try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            if (muxerStarted) {
+                muxerStarted = false
+                if (videoSamplesWritten > 0) try { muxer?.stop() } catch (_: Exception) {}
+            }
+            try { muxer?.release() } catch (_: Exception) {}
+            if (!completedCleanly) try { outFile.delete() } catch (_: Exception) {}
+        }
+    }
 
     suspend fun renderSilentComedyMp4(
         script: SilentGagScriptJson,

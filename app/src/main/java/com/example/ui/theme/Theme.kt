@@ -50,3 +50,40 @@ fun MyApplicationTheme(
 
   MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
 }
+
+private val WebBrowserDarkColorScheme =
+  darkColorScheme(
+    primary = WebBrowserPrimary,
+    onPrimary = WebBrowserOnPrimary,
+    primaryContainer = WebBrowserPrimaryContainer,
+    onPrimaryContainer = WebBrowserOnPrimaryContainer,
+    secondary = WebBrowserSecondary,
+    onSecondary = WebBrowserBg,
+    secondaryContainer = WebBrowserSecondaryContainer,
+    onSecondaryContainer = WebBrowserTextPrimary,
+    tertiary = WebBrowserTertiary,
+    onTertiary = WebBrowserBg,
+    background = WebBrowserBg,
+    onBackground = WebBrowserTextPrimary,
+    surface = WebBrowserSurface,
+    onSurface = WebBrowserTextPrimary,
+    surfaceVariant = WebBrowserSurfaceVariant,
+    onSurfaceVariant = WebBrowserTextMuted,
+    surfaceContainer = WebBrowserSurfaceElevated,
+    outline = WebBrowserOutline,
+    outlineVariant = WebBrowserOutline,
+    error = WebBrowserDanger,
+    onError = WebBrowserBg,
+    errorContainer = WebBrowserDangerContainer,
+    onErrorContainer = WebBrowserTextPrimary
+  )
+
+@Composable
+fun ToonPilotWebBrowserDarkTheme(content: @Composable () -> Unit) {
+  MaterialTheme(
+    colorScheme = WebBrowserDarkColorScheme,
+    typography = Typography,
+    content = content
+  )
+}
+

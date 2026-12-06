@@ -24,6 +24,7 @@ import com.example.domain.cartoon.SilentGagEngine
 import com.example.domain.cartoon.SilentGagScriptJson
 import com.example.domain.cartoon.UrduStoryEngine
 import com.example.domain.cartoon.UrduStoryJson
+import com.example.domain.freeai.AiProductionExecutionResult
 import com.example.domain.freeai.AutonomousDispatchSummary
 import com.example.domain.freeai.AutonomousJobManager
 import com.example.domain.freeai.FreeAiModelCatalog
@@ -100,15 +101,22 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
     private val _exportedNotebookPath = MutableStateFlow<String?>(null)
     val exportedNotebookPath: StateFlow<String?> = _exportedNotebookPath.asStateFlow()
 
-    private val _modeUsedLabel = MutableStateFlow("RIG_SILENT")
+    private val _selectedEngineMode = MutableStateFlow(securePrefs.selectedProductionEngineMode)
+    val selectedEngineMode: StateFlow<String> = _selectedEngineMode.asStateFlow()
+
+    private val _aiExecutionResult = MutableStateFlow<AiProductionExecutionResult?>(null)
+    val aiExecutionResult: StateFlow<AiProductionExecutionResult?> = _aiExecutionResult.asStateFlow()
+
+    private val _renderExecutionLogs = MutableStateFlow<List<String>>(emptyList())
+    val renderExecutionLogs: StateFlow<List<String>> = _renderExecutionLogs.asStateFlow()
+
+    private val _modeUsedLabel = MutableStateFlow("AI_ILLUSTRATED")
     val modeUsedLabel: StateFlow<String> = _modeUsedLabel.asStateFlow()
 
-    private val _fallbackReasonLabel = MutableStateFlow(
-        "No free GPU endpoint configured — Zero-Spend $0 guard using Local Rig Silent"
-    )
+    private val _fallbackReasonLabel = MutableStateFlow("")
     val fallbackReasonLabel: StateFlow<String> = _fallbackReasonLabel.asStateFlow()
 
-    private val _isSilentComedyMode = MutableStateFlow(securePrefs.silentComedyDefaultEnabled)
+    private val _isSilentComedyMode = MutableStateFlow(securePrefs.selectedProductionEngineMode != "LEGACY_URDU_TTS")
     val isSilentComedyMode: StateFlow<Boolean> = _isSilentComedyMode.asStateFlow()
 
     private val _silentGagScript = MutableStateFlow<SilentGagScriptJson?>(null)
@@ -234,22 +242,78 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun setSilentComedyMode(enabled: Boolean, channelId: Long = 0L) {
-        _isSilentComedyMode.value = enabled
-        securePrefs.silentComedyDefaultEnabled = enabled
-        if (channelId > 0L) {
-            securePrefs.setSilentComedyEnabledForChannel(channelId, enabled)
+    fun setProductionEngineMode(mode: String, channelId: Long = 0L) {
+        val normalized = when (mode) {
+            "LEGACY_VECTOR_RIG", "LEGACY_URDU_TTS", "AI_ILLUSTRATED" -> mode
+            else -> "AI_ILLUSTRATED"
         }
-        _statusMessage.value = if (enabled) {
-            "Silent 2D Comedy Mode فعال ہے (Urdu TTS و Subtitles بند — صرف بصری گیگز، -18 LUFS میوزک + SFX)۔"
+        _selectedEngineMode.value = normalized
+        securePrefs.selectedProductionEngineMode = normalized
+        val silent = normalized != "LEGACY_URDU_TTS"
+        _isSilentComedyMode.value = silent
+        securePrefs.silentComedyDefaultEnabled = silent
+        if (channelId > 0L) {
+            securePrefs.setSilentComedyEnabledForChannel(channelId, silent)
+        }
+        if (normalized == "AI_ILLUSTRATED") {
+            // Clear stale vector preview contact sheet when entering AI Illustrated mode
+            _contactSheetFile.value = null
+            _silentRenderResult.value = null
+            _modeUsedLabel.value = "AI_ILLUSTRATED"
+            _fallbackReasonLabel.value = ""
+            _statusMessage.value = "AI Illustrated Mode فعال ہے (Zero-Spend $0 — Old Vector Renderer بند کر دیا گیا ہے، کوئی silent fallback نہیں)۔"
+        } else if (normalized == "LEGACY_VECTOR_RIG") {
+            _modeUsedLabel.value = "LEGACY_VECTOR_RIG"
+            _fallbackReasonLabel.value = "Explicitly selected by user"
+            _statusMessage.value = "⚠️ Legacy Vector Rig Mode فعال کیا گیا (صرف دستی انتخاب پر پرانا کینوس رینڈرر چلے گا)۔"
         } else {
-            "Legacy Urdu TTS + Lip-Sync Mode منتخب کیا گیا۔"
+            _modeUsedLabel.value = "LEGACY_URDU_TTS"
+            _fallbackReasonLabel.value = "Explicitly selected by user"
+            _statusMessage.value = "Legacy Urdu TTS + Lip-Sync Mode منتخب کیا گیا۔"
         }
     }
 
+    fun setSilentComedyMode(enabled: Boolean, channelId: Long = 0L) {
+        setProductionEngineMode(if (enabled) "AI_ILLUSTRATED" else "LEGACY_URDU_TTS", channelId)
+    }
+
     fun syncChannelMode(channelId: Long) {
-        if (channelId > 0L) {
+        if (channelId > 0L && _selectedEngineMode.value == "LEGACY_URDU_TTS") {
             _isSilentComedyMode.value = securePrefs.isSilentComedyEnabledForChannel(channelId)
+        }
+    }
+
+    fun runNewOriginalBoyParkBananaTest(channelId: Long = 0L, videoType: String = "Short") {
+        viewModelScope.launch {
+            _isProducing.value = true
+            _progressPercent.value = 5
+            val nonce = System.currentTimeMillis().toString()
+            setProductionEngineMode("AI_ILLUSTRATED", channelId)
+            _selectedCharacterKeys.value = listOf("original_boy_hero")
+            _contactSheetFile.value = null
+            _silentRenderResult.value = null
+            _aiExecutionResult.value = null
+            _renderExecutionLogs.value = listOf("[$nonce] Starting NEW Boy Park Banana Test (original_boy_hero, park theme, fresh frames)")
+            _statusMessage.value = "نیا AI ٹیسٹ شروع: اصل لڑکا کردار + پارک + کیلے کا چھلکا (Z-Image-Turbo + Wan 2.2)..."
+
+            try {
+                val targetChannelId = if (channelId > 0L) channelId else channels.value.firstOrNull()?.id ?: 1L
+                val pastStories = try {
+                    dao.getStoriesForChannel(targetChannelId).first()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val freshScript = SilentGagEngine.buildNewOriginalBoyParkBananaGagScript(
+                    jobNonce = nonce,
+                    videoType = videoType
+                )
+                applySilentScriptAndPreview(freshScript, pastStories)
+                executeAiIllustratedPipeline(freshScript, targetChannelId, nonce)
+            } catch (e: Exception) {
+                _statusMessage.value = "AI ٹیسٹ ناکام: ${securePrefs.redactSecrets(e.localizedMessage ?: "Error")}"
+            } finally {
+                _isProducing.value = false
+            }
         }
     }
 
@@ -349,19 +413,43 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
             freeAiModeEnabled = securePrefs.freeAiModeEnabled
         )
         _hybridPlan.value = plan
-        _modeUsedLabel.value = plan.modeUsed
-        _fallbackReasonLabel.value = plan.fallbackReason
 
+        if (_selectedEngineMode.value == "AI_ILLUSTRATED") {
+            // CRITICAL: Do NOT invoke SilentComedyRasterizer in AI mode — zero fake/vector preview!
+            _contactSheetFile.value = null
+            val audioMix = ComedyAudioMixer.synthesizeAndMix(script).getOrNull()
+            val preGate = CartoonQualityGate.evaluateSilentComedyPreRender(script, audioMix, pastStories)
+            _qualityReport.value = preGate
+
+            val anyRemoteReady = gpuAvailability.any {
+                it.provider != com.example.domain.freeai.FreeGpuProviderType.LOCAL_RIG_SILENT &&
+                    it.available && !it.quotaExhausted
+            }
+            if (anyRemoteReady) {
+                _modeUsedLabel.value = "AI_ILLUSTRATED"
+                _fallbackReasonLabel.value = ""
+                _statusMessage.value = "✅ AI Director Plan تیار (${plan.imageModelId} + ${plan.videoModelId})۔ اب نیچے 'Generate AI Illustrated MP4' دبائیں۔"
+            } else {
+                _modeUsedLabel.value = "FREE_AI_FAILED"
+                _fallbackReasonLabel.value = plan.fallbackReason
+                _statusMessage.value = "🚫 AI Preview بند: ${plan.fallbackReason} (Old Vector Renderer غیر فعال ہے — کوئی fallback نہیں چلایا گیا)۔"
+            }
+            return
+        }
+
+        // Explicit Legacy Vector Rig Mode preview
+        _modeUsedLabel.value = "LEGACY_VECTOR_RIG"
+        _fallbackReasonLabel.value = "Explicitly selected Legacy Vector Rig Mode"
         val renderDir = File(getApplication<Application>().filesDir, "renders").apply { mkdirs() }
-        val previewSheet = File(renderDir, "preview_contact_sheet_${System.currentTimeMillis()}.png")
+        val previewSheet = File(renderDir, "legacy_preview_contact_sheet_${System.currentTimeMillis()}.png")
 
         val headlessRes = withContext(Dispatchers.Default) {
             SilentComedyRasterizer.renderSampleAndContactSheet(
                 script = script,
                 contactSheetFile = previewSheet,
                 fps = 12,
-                modeUsed = plan.modeUsed,
-                fallbackReason = plan.fallbackReason
+                modeUsed = "LEGACY_VECTOR_RIG",
+                fallbackReason = "Explicitly selected by user"
             )
         }
         if (headlessRes.isSuccess) {
@@ -369,16 +457,7 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
             _contactSheetFile.value = rendered.contactSheetPng
             val gate = CartoonQualityGate.evaluateSilentComedyHeadlessRender(script, rendered, pastStories)
             _qualityReport.value = gate
-            val modeNotice = if (plan.fallbackReason.isBlank()) {
-                "Mode: ${plan.modeUsed}"
-            } else {
-                "Mode: ${plan.modeUsed} (${plan.fallbackReason})"
-            }
-            _statusMessage.value = if (gate.passed) {
-                "✅ Silent Gag Script (${script.gags.size} گگز، ${script.totalDurationSeconds()}s، ${rendered.width}x${rendered.height}) اور 4x3 Contact Sheet تیار! $modeNotice"
-            } else {
-                "⚠️ Quality Gate وارننگ: ${gate.blockingReasonsUrdu.joinToString(" | ")}"
-            }
+            _statusMessage.value = "⚠️ Legacy Vector Contact Sheet تیار (${rendered.width}x${rendered.height}) — صرف Explicit Legacy Mode۔"
         } else {
             _qualityReport.value = CartoonQualityGate.evaluateSilentComedyPreRender(script, null, pastStories)
             _statusMessage.value = "❌ لائسنس/آڈیو چیک نے بلاک کیا: ${headlessRes.exceptionOrNull()?.localizedMessage}"
@@ -473,8 +552,13 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun renderOnDeviceAndQueue(channelId: Long) {
-        if (_isSilentComedyMode.value && _silentGagScript.value != null) {
-            renderSilentComedyAndQueue(_silentGagScript.value!!, channelId)
+        if (_selectedEngineMode.value != "LEGACY_URDU_TTS" && _silentGagScript.value != null) {
+            val gScript = _silentGagScript.value!!
+            if (_selectedEngineMode.value == "LEGACY_VECTOR_RIG") {
+                renderLegacyVectorAndQueue(gScript, channelId)
+            } else {
+                renderAiIllustratedAndQueue(gScript, channelId)
+            }
             return
         }
         val story = _storyJson.value ?: run {
@@ -522,6 +606,9 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                         status = queueStatus,
                         outputFilePath = result.mp4File.absolutePath,
                         errorMessage = queueMsg,
+                        renderModeUsed = "LEGACY_URDU_TTS",
+                        inferenceStatus = "EXPLICIT_LEGACY_TTS",
+                        generationTimestampMs = System.currentTimeMillis(),
                         updatedAt = System.currentTimeMillis()
                     )
                 )
@@ -547,11 +634,194 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun renderSilentComedyAndQueue(script: SilentGagScriptJson, channelId: Long) {
+    private fun renderAiIllustratedAndQueue(script: SilentGagScriptJson, channelId: Long) {
         viewModelScope.launch {
             _isProducing.value = true
             _progressPercent.value = 5
-            _statusMessage.value = "Silent 2D Comedy MP4 (${script.targetWidth()}x${script.targetHeight()}) + Free AI Job Manager شروع ہو رہا ہے..."
+            _statusMessage.value = "AI Illustrated Engine (Z-Image-Turbo + Wan 2.2 • $0.00 Cap) شروع ہو رہا ہے..."
+            try {
+                val targetChannelId = if (channelId > 0L) channelId else channels.value.firstOrNull()?.id ?: 1L
+                val nonce = System.currentTimeMillis().toString()
+                executeAiIllustratedPipeline(script, targetChannelId, nonce)
+            } catch (e: Exception) {
+                _statusMessage.value = "AI رینڈرنگ میں خرابی: ${securePrefs.redactSecrets(e.localizedMessage ?: "Error")}"
+            } finally {
+                _isProducing.value = false
+            }
+        }
+    }
+
+    private suspend fun executeAiIllustratedPipeline(
+        script: SilentGagScriptJson,
+        targetChannelId: Long,
+        jobNonce: String
+    ) {
+        CharacterSpriteLibrary.silentComedyAssetLicenses(targetChannelId).forEach { lic ->
+            if (dao.getAssetLicenseByKey(lic.assetKey) == null) {
+                dao.insertAssetLicense(lic)
+            }
+        }
+
+        val queueJobId = dao.insertQueueReturnId(
+            QueueEntity(
+                channelId = targetChannelId,
+                videoType = script.videoType,
+                title = script.titleMetadata,
+                script = SilentGagEngine.toJsonString(script),
+                status = "RENDERING",
+                renderModeUsed = "AI_ILLUSTRATED",
+                inferenceStatus = "RUNNING",
+                generationTimestampMs = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+
+        val gpuStatuses = freeAiJobManager.detectAllGpuProviders()
+        _gpuStatuses.value = gpuStatuses
+        val plan = HybridAiCartoonEngine.buildPlan(
+            script = script,
+            preferredImageModelId = securePrefs.preferredFreeImageModelId,
+            preferredVideoModelId = securePrefs.preferredFreeVideoModelId,
+            gpuAvailability = gpuStatuses,
+            freeAiModeEnabled = securePrefs.freeAiModeEnabled
+        )
+        _hybridPlan.value = plan
+        _progressPercent.value = 20
+
+        val aiAssetRoot = File(getApplication<Application>().filesDir, "free_ai_renders").apply { mkdirs() }
+        val execRes = freeAiJobManager.runFullAiProduction(
+            channelId = targetChannelId,
+            queueJobId = queueJobId,
+            script = script,
+            plan = plan,
+            assetOutputDir = aiAssetRoot,
+            jobNonce = jobNonce
+        )
+        _aiExecutionResult.value = execRes
+        _gpuStatuses.value = execRes.providerStatuses
+        _renderExecutionLogs.value = execRes.executionLogs
+        _modeUsedLabel.value = execRes.modeUsed
+        _fallbackReasonLabel.value = execRes.errorReason
+
+        val imgFilenames = (listOfNotNull(execRes.characterSheetFile) +
+            execRes.backgroundPlateFiles +
+            execRes.sceneKeyframeFiles).joinToString(", ") { it.name }
+        val vidFilenames = execRes.generatedVideoFiles.joinToString(", ") { it.name }
+        val logsText = execRes.executionLogs.joinToString("\n")
+
+        if (!execRes.success) {
+            // CRITICAL: NEVER invoke legacy vector renderer when AI fails! Keep FAILED with zero MP4!
+            _silentRenderResult.value = null
+            _contactSheetFile.value = null
+            _progressPercent.value = 100
+            val failMsg = "❌ AI Generation Failed (${execRes.inferenceStatus}): ${execRes.errorReason}. Old Vector Renderer disabled — NO placeholder MP4 produced."
+            dao.getQueueJobById(queueJobId)?.let { existing ->
+                dao.updateQueue(
+                    existing.copy(
+                        status = "FAILED",
+                        outputFilePath = "",
+                        errorMessage = failMsg,
+                        failureReason = execRes.errorReason,
+                        renderModeUsed = "FREE_AI_FAILED",
+                        fallbackReason = execRes.errorReason,
+                        actualImageModelId = execRes.actualImageModelId,
+                        actualVideoModelId = execRes.actualVideoModelId,
+                        providerName = execRes.providerName,
+                        gpuExecutionProvider = execRes.gpuExecutionProvider,
+                        imageOutputFilenames = imgFilenames,
+                        videoOutputFilenames = vidFilenames,
+                        generationTimestampMs = execRes.generationTimestampMs,
+                        inferenceStatus = execRes.inferenceStatus,
+                        renderLogs = logsText,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            dao.appendAuditLog(
+                AuditLogEntity(
+                    channelId = targetChannelId,
+                    actor = "FREE_AI_PIPELINE",
+                    action = execRes.inferenceStatus,
+                    targetRef = "job:$queueJobId",
+                    policyDecision = "BLOCKED_NO_FALLBACK",
+                    details = execRes.errorReason
+                )
+            )
+            _statusMessage.value = failMsg
+            return
+        }
+
+        val renderDir = File(getApplication<Application>().filesDir, "renders").apply { mkdirs() }
+        val sheetFile = File(renderDir, "job_${queueJobId}_ai_contact_sheet.png")
+        val finalMp4 = File(renderDir, "job_${queueJobId}_ai.mp4")
+
+        val result = cartoonRenderer.renderAiIllustratedMp4(
+            script = script,
+            aiExecution = execRes,
+            outputMp4File = finalMp4,
+            contactSheetFile = sheetFile,
+            workDir = renderDir,
+            fps = 18
+        ) { pct, stageUrdu ->
+            _progressPercent.value = pct
+            _statusMessage.value = "$stageUrdu ($pct%)"
+        }
+
+        _silentRenderResult.value = result
+        if (result.contactSheetFile.exists()) {
+            _contactSheetFile.value = result.contactSheetFile
+        }
+        _qualityReport.value = result.qualityGate
+
+        val queueStatus = if (result.qualityGate.passed) "PENDING_APPROVAL" else "FAILED"
+        val msg = if (result.qualityGate.passed) {
+            "✅ AI Illustrated MP4 تیار! Image=${execRes.actualImageModelId} • Video=${execRes.actualVideoModelId} • Provider=${execRes.providerName} • Quality ${result.qualityGate.scoreOutOf100}/100"
+        } else {
+            "❌ AI Quality Gate ناکام: ${result.qualityGate.blockingReasonsUrdu.joinToString(" | ")}"
+        }
+
+        dao.getQueueJobById(queueJobId)?.let { existing ->
+            dao.updateQueue(
+                existing.copy(
+                    status = queueStatus,
+                    outputFilePath = if (result.qualityGate.passed) result.mp4File.absolutePath else "",
+                    errorMessage = msg,
+                    failureReason = if (result.qualityGate.passed) "" else result.qualityGate.blockingReasonsUrdu.joinToString(" | "),
+                    renderModeUsed = result.modeUsed,
+                    fallbackReason = result.fallbackReason,
+                    actualImageModelId = execRes.actualImageModelId,
+                    actualVideoModelId = execRes.actualVideoModelId,
+                    providerName = execRes.providerName,
+                    gpuExecutionProvider = execRes.gpuExecutionProvider,
+                    imageOutputFilenames = imgFilenames,
+                    videoOutputFilenames = vidFilenames,
+                    generationTimestampMs = execRes.generationTimestampMs,
+                    inferenceStatus = if (result.qualityGate.passed) "SUCCEEDED" else "FAILED_QUALITY_GATE",
+                    renderLogs = logsText,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            pipelineRunner.ensureStepsExist(dao.getQueueJobById(queueJobId)!!)
+        }
+
+        dao.appendAuditLog(
+            AuditLogEntity(
+                channelId = targetChannelId,
+                actor = "FREE_AI_PIPELINE",
+                action = if (result.qualityGate.passed) "AI_QUALITY_GATE_PASS" else "AI_QUALITY_GATE_BLOCKED",
+                targetRef = "job:$queueJobId",
+                policyDecision = if (result.qualityGate.passed) "REQUIRES_APPROVAL" else "BLOCKED",
+                details = "Image=${execRes.actualImageModelId}, Video=${execRes.actualVideoModelId}, Provider=${execRes.providerName}, Score=${result.qualityGate.scoreOutOf100}"
+            )
+        )
+        _statusMessage.value = msg
+    }
+
+    private fun renderLegacyVectorAndQueue(script: SilentGagScriptJson, channelId: Long) {
+        viewModelScope.launch {
+            _isProducing.value = true
+            _progressPercent.value = 5
+            _statusMessage.value = "⚠️ Explicit Legacy Vector Rig رینڈرنگ (${script.targetWidth()}x${script.targetHeight()}) جاری ہے..."
             try {
                 val targetChannelId = if (channelId > 0L) channelId else channels.value.firstOrNull()?.id ?: 1L
                 val pastStories = try {
@@ -560,17 +830,13 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                     emptyList()
                 }
                 val renderDir = File(getApplication<Application>().filesDir, "renders").apply { mkdirs() }
-                val ts = System.currentTimeMillis()
-                val outMp4 = File(renderDir, "silent_comedy_$ts.mp4")
 
-                // First persist licenses
                 CharacterSpriteLibrary.silentComedyAssetLicenses(targetChannelId).forEach { lic ->
                     if (dao.getAssetLicenseByKey(lic.assetKey) == null) {
                         dao.insertAssetLicense(lic)
                     }
                 }
 
-                // Allocate Queue ID so contact sheet aligns with job_${jobId}_contact_sheet.png cleanly
                 val placeholderJobId = dao.insertQueueReturnId(
                     QueueEntity(
                         channelId = targetChannelId,
@@ -578,29 +844,15 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                         title = script.titleMetadata,
                         script = SilentGagEngine.toJsonString(script),
                         status = "RENDERING",
+                        renderModeUsed = "LEGACY_VECTOR_RIG",
+                        inferenceStatus = "EXPLICIT_LEGACY_RIG",
+                        generationTimestampMs = System.currentTimeMillis(),
                         updatedAt = System.currentTimeMillis()
                     )
                 )
 
-                // Run AutonomousJobManager with $0.00 Zero-Spend protection and honest fallback tracking
-                val gpuStatuses = freeAiJobManager.detectAllGpuProviders()
-                _gpuStatuses.value = gpuStatuses
-                val plan = HybridAiCartoonEngine.buildPlan(
-                    script = script,
-                    preferredImageModelId = securePrefs.preferredFreeImageModelId,
-                    preferredVideoModelId = securePrefs.preferredFreeVideoModelId,
-                    gpuAvailability = gpuStatuses,
-                    freeAiModeEnabled = securePrefs.freeAiModeEnabled
-                )
-                _hybridPlan.value = plan
-                freeAiJobManager.enqueuePlanJobs(targetChannelId, placeholderJobId, plan)
-                val dispatchSummary = freeAiJobManager.processPendingQueue(channelId = targetChannelId)
-                _lastDispatchSummary.value = dispatchSummary
-                _modeUsedLabel.value = dispatchSummary.modeUsed
-                _fallbackReasonLabel.value = dispatchSummary.fallbackReason
-
-                val sheetFile = File(renderDir, "job_${placeholderJobId}_contact_sheet.png")
-                val finalMp4 = File(renderDir, "job_${placeholderJobId}.mp4")
+                val sheetFile = File(renderDir, "job_${placeholderJobId}_legacy_contact_sheet.png")
+                val finalMp4 = File(renderDir, "job_${placeholderJobId}_legacy.mp4")
 
                 val result = cartoonRenderer.renderSilentComedyMp4(
                     script = script,
@@ -609,8 +861,8 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                     contactSheetFile = sheetFile,
                     workDir = renderDir,
                     fps = 15,
-                    modeUsed = dispatchSummary.modeUsed,
-                    fallbackReason = dispatchSummary.fallbackReason
+                    modeUsed = "LEGACY_VECTOR_RIG",
+                    fallbackReason = "Explicitly selected by user (Legacy Vector Mode)"
                 ) { pct, stageUrdu ->
                     _progressPercent.value = pct
                     _statusMessage.value = "$stageUrdu ($pct%)"
@@ -619,28 +871,28 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                 _silentRenderResult.value = result
                 _contactSheetFile.value = result.contactSheetFile
                 _qualityReport.value = result.qualityGate
+                _modeUsedLabel.value = "LEGACY_VECTOR_RIG"
+                _fallbackReasonLabel.value = "Explicitly selected by user"
 
                 val queueStatus = if (result.qualityGate.passed) "PENDING_APPROVAL" else "FAILED"
-                val modeDetail = if (result.fallbackReason.isBlank()) {
-                    "Mode: ${result.modeUsed}"
-                } else {
-                    "Mode: ${result.modeUsed} (${result.fallbackReason})"
-                }
                 val queueMsg = if (result.qualityGate.passed) {
-                    "منظوری کے منتظر: Silent Comedy MP4 (${result.width}x${result.height}, -18 LUFS Music + SFX) تیار ہے • $modeDetail • Quality ${result.qualityGate.scoreOutOf100}/100"
+                    "⚠️ Legacy Vector MP4 تیار (صرف Explicit Legacy Mode • Quality ${result.qualityGate.scoreOutOf100}/100)"
                 } else {
                     "Quality Gate ناکام: ${result.qualityGate.blockingReasonsUrdu.joinToString(" | ")}"
                 }
 
-                val existingJob = dao.getQueueJobById(placeholderJobId)
-                if (existingJob != null) {
+                dao.getQueueJobById(placeholderJobId)?.let { existingJob ->
                     dao.updateQueue(
                         existingJob.copy(
                             status = queueStatus,
                             outputFilePath = result.mp4File.absolutePath,
                             errorMessage = queueMsg,
-                            renderModeUsed = result.modeUsed,
-                            fallbackReason = result.fallbackReason,
+                            renderModeUsed = "LEGACY_VECTOR_RIG",
+                            fallbackReason = "Explicitly selected by user",
+                            providerName = "LOCAL_CANVAS_RIG",
+                            gpuExecutionProvider = "CPU Canvas (Explicit Legacy)",
+                            inferenceStatus = "EXPLICIT_LEGACY_RIG",
+                            generationTimestampMs = System.currentTimeMillis(),
                             updatedAt = System.currentTimeMillis()
                         )
                     )
@@ -650,18 +902,16 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                 dao.appendAuditLog(
                     AuditLogEntity(
                         channelId = targetChannelId,
-                        actor = "SILENT_COMEDY_ENGINE",
-                        action = if (result.qualityGate.passed) "SILENT_QUALITY_GATE_PASS" else "SILENT_QUALITY_GATE_BLOCKED",
+                        actor = "LEGACY_VECTOR_ENGINE",
+                        action = if (result.qualityGate.passed) "LEGACY_QUALITY_GATE_PASS" else "LEGACY_QUALITY_GATE_BLOCKED",
                         targetRef = "job:$placeholderJobId",
                         policyDecision = if (result.qualityGate.passed) "REQUIRES_APPROVAL" else "BLOCKED",
-                        details = "Silent 2D Comedy ${result.width}x${result.height} (${result.totalFrames} frames) • Mode=${result.modeUsed} • Score ${result.qualityGate.scoreOutOf100}/100"
+                        details = "Explicit Legacy Vector ${result.width}x${result.height} • Score ${result.qualityGate.scoreOutOf100}/100"
                     )
                 )
-
-                outMp4.delete()
                 _statusMessage.value = queueMsg
             } catch (e: Exception) {
-                _statusMessage.value = "Silent رینڈرنگ میں خرابی: ${securePrefs.redactSecrets(e.localizedMessage ?: "Error")}"
+                _statusMessage.value = "Legacy رینڈرنگ میں خرابی: ${securePrefs.redactSecrets(e.localizedMessage ?: "Error")}"
             } finally {
                 _isProducing.value = false
             }

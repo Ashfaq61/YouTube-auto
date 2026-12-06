@@ -25,6 +25,8 @@ data class FreeAiJobEntity(
     val maxRetries: Int = 3,
     val nextRetryAt: Long = 0L,
     val lastError: String = "",
+    val providerUsedHardware: String = "",
+    val executionLog: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

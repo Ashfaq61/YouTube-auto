@@ -63,7 +63,24 @@ data class ApiKeyEntry(
     }
 }
 
-class SecurePrefs(context: Context) {
+data class WebsiteCredentialEntry(
+    val domain: String,
+    val username: String,
+    val secretValue: String,
+    val cookieSummary: String = "",
+    val userAuthorizedAutoUse: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+interface WebOperatorConfigStore {
+    val globalKillSwitch: Boolean
+    val freeAiSpendingLimitUsd: Double
+    val webOperatorAutonomyLevel: String
+    fun getWebsiteCredential(domain: String): WebsiteCredentialEntry?
+    fun saveWebsiteCredential(entry: WebsiteCredentialEntry)
+}
+
+class SecurePrefs(context: Context) : WebOperatorConfigStore {
     var isEncrypted: Boolean = false
         private set
     var initError: String? = null
@@ -126,7 +143,7 @@ class SecurePrefs(context: Context) {
         }
     }
 
-    var globalKillSwitch: Boolean
+    override var globalKillSwitch: Boolean
         get() = try { sharedPreferences.getBoolean("global_kill_switch", false) } catch (_: Exception) { false }
         set(value) {
             try { sharedPreferences.edit().putBoolean("global_kill_switch", value).apply() } catch (_: Exception) {}
@@ -288,6 +305,15 @@ class SecurePrefs(context: Context) {
         } catch (_: Exception) {}
     }
 
+    // Explicit Production Engine Mode: AI_ILLUSTRATED (default, no silent fallback), LEGACY_VECTOR_RIG, LEGACY_URDU_TTS
+    var selectedProductionEngineMode: String
+        get() = try {
+            sharedPreferences.getString("selected_production_engine_mode", "AI_ILLUSTRATED")?.trim().orEmpty().ifBlank { "AI_ILLUSTRATED" }
+        } catch (_: Exception) { "AI_ILLUSTRATED" }
+        set(value) {
+            try { sharedPreferences.edit().putString("selected_production_engine_mode", value.trim()).apply() } catch (_: Exception) {}
+        }
+
     // Zero Paid API / Free AI Engine Mode preferences ($0 default spending limit)
     var freeAiModeEnabled: Boolean
         get() = try { sharedPreferences.getBoolean("free_ai_mode_enabled", true) } catch (_: Exception) { true }
@@ -295,7 +321,7 @@ class SecurePrefs(context: Context) {
             try { sharedPreferences.edit().putBoolean("free_ai_mode_enabled", value).apply() } catch (_: Exception) {}
         }
 
-    var freeAiSpendingLimitUsd: Double
+    override var freeAiSpendingLimitUsd: Double
         get() = try {
             sharedPreferences.getString("free_ai_spending_limit_usd", "0.0")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         } catch (_: Exception) { 0.0 }
@@ -358,6 +384,93 @@ class SecurePrefs(context: Context) {
         set(value) {
             try { sharedPreferences.edit().putString("free_ai_colab_bridge_url", value.trim().trimEnd('/')).apply() } catch (_: Exception) {}
         }
+
+    // AI Web Operator Autonomy & Encrypted Website Session Vault
+    override var webOperatorAutonomyLevel: String
+        get() = try {
+            sharedPreferences.getString("web_operator_autonomy_level", "ASSISTED")?.trim().orEmpty().ifBlank { "ASSISTED" }
+        } catch (_: Exception) { "ASSISTED" }
+        set(value) {
+            val normalized = when (value.uppercase()) {
+                "OBSERVE", "ASSISTED", "AUTONOMOUS_FREE" -> value.uppercase()
+                else -> "ASSISTED"
+            }
+            try { sharedPreferences.edit().putString("web_operator_autonomy_level", normalized).apply() } catch (_: Exception) {}
+        }
+
+    var webOperatorAccessibilityConsent: Boolean
+        get() = try { sharedPreferences.getBoolean("web_operator_accessibility_consent", false) } catch (_: Exception) { false }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("web_operator_accessibility_consent", value).apply() } catch (_: Exception) {}
+        }
+
+    var webOperatorPreferredSearchEngine: String
+        get() = try {
+            sharedPreferences.getString("web_operator_search_engine", "https://duckduckgo.com/?q=")?.trim().orEmpty()
+                .ifBlank { "https://duckduckgo.com/?q=" }
+        } catch (_: Exception) { "https://duckduckgo.com/?q=" }
+        set(value) {
+            try { sharedPreferences.edit().putString("web_operator_search_engine", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    override fun saveWebsiteCredential(entry: WebsiteCredentialEntry) {
+        val cleanDomain = entry.domain.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        if (cleanDomain.isBlank()) return
+        try {
+            val obj = JSONObject().apply {
+                put("domain", cleanDomain)
+                put("username", entry.username.trim())
+                put("secretValue", entry.secretValue)
+                put("cookieSummary", entry.cookieSummary)
+                put("userAuthorizedAutoUse", entry.userAuthorizedAutoUse)
+                put("updatedAt", entry.updatedAt)
+            }
+            sharedPreferences.edit().putString("web_cred_$cleanDomain", obj.toString()).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save encrypted website credential for $cleanDomain", e)
+        }
+    }
+
+    override fun getWebsiteCredential(domain: String): WebsiteCredentialEntry? {
+        val cleanDomain = domain.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        if (cleanDomain.isBlank()) return null
+        return try {
+            val raw = sharedPreferences.getString("web_cred_$cleanDomain", null) ?: return null
+            val obj = JSONObject(raw)
+            WebsiteCredentialEntry(
+                domain = obj.optString("domain", cleanDomain),
+                username = obj.optString("username", ""),
+                secretValue = obj.optString("secretValue", ""),
+                cookieSummary = obj.optString("cookieSummary", ""),
+                userAuthorizedAutoUse = obj.optBoolean("userAuthorizedAutoUse", false),
+                updatedAt = obj.optLong("updatedAt", 0L)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun listWebsiteCredentials(): List<WebsiteCredentialEntry> {
+        return try {
+            sharedPreferences.all.keys
+                .filter { it.startsWith("web_cred_") }
+                .mapNotNull { key ->
+                    val domain = key.removePrefix("web_cred_")
+                    getWebsiteCredential(domain)
+                }
+                .sortedByDescending { it.updatedAt }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun deleteWebsiteCredential(domain: String) {
+        val cleanDomain = domain.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+        if (cleanDomain.isBlank()) return
+        try {
+            sharedPreferences.edit().remove("web_cred_$cleanDomain").apply()
+        } catch (_: Exception) {}
+    }
 
     fun setChannelOAuthToken(channelId: Long, token: String, expiryMillis: Long = 0L, scopes: String = "") {
         try {
@@ -706,6 +819,11 @@ class SecurePrefs(context: Context) {
                         k == "free_ai_kaggle_api_key") && v is String && v.length > 6
                 ) {
                     result = result.replace(v, "••••REDACTED")
+                } else if (k.startsWith("web_cred_") && v is String) {
+                    val cred = getWebsiteCredential(k.removePrefix("web_cred_"))
+                    if (cred != null && cred.secretValue.length >= 4) {
+                        result = result.replace(cred.secretValue, "••••REDACTED")
+                    }
                 }
             }
             result = redactRegexSecrets(result)

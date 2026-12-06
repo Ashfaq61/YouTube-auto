@@ -358,4 +358,94 @@ object FreeAiModelCatalog {
         })
         return root.toString(2)
     }
+
+    /**
+     * Generates a ComfyUI Wan 2.2 / LTX-2.5 image-to-video API prompt graph.
+     */
+    fun buildComfyUiWan22WorkflowJson(
+        videoModelId: String,
+        referenceImageFilename: String,
+        positivePrompt: String,
+        negativePrompt: String,
+        width: Int,
+        height: Int,
+        numFrames: Int = 49,
+        fps: Int = 16,
+        seed: Long = 2026L
+    ): String {
+        val ckptName = when {
+            videoModelId.contains("Animate", ignoreCase = true) -> "wan2.2_animate_14B_fp8.safetensors"
+            videoModelId.contains("LTX", ignoreCase = true) -> "ltx-2.5-fp8.safetensors"
+            else -> "wan2.2_ti2v_5B_fp8_scaled.safetensors"
+        }
+        val root = JSONObject()
+        root.put("1", JSONObject().apply {
+            put("class_type", "CheckpointLoaderSimple")
+            put("inputs", JSONObject().put("ckpt_name", ckptName))
+        })
+        root.put("2", JSONObject().apply {
+            put("class_type", "LoadImage")
+            put("inputs", JSONObject().put("image", referenceImageFilename))
+        })
+        root.put("3", JSONObject().apply {
+            put("class_type", "CLIPTextEncode")
+            put("inputs", JSONObject().apply {
+                put("text", positivePrompt)
+                put("clip", JSONArray(listOf("1", 1)))
+            })
+        })
+        root.put("4", JSONObject().apply {
+            put("class_type", "CLIPTextEncode")
+            put("inputs", JSONObject().apply {
+                put("text", negativePrompt)
+                put("clip", JSONArray(listOf("1", 1)))
+            })
+        })
+        root.put("5", JSONObject().apply {
+            put("class_type", "WanImageToVideo")
+            put("inputs", JSONObject().apply {
+                put("positive", JSONArray(listOf("3", 0)))
+                put("negative", JSONArray(listOf("4", 0)))
+                put("vae", JSONArray(listOf("1", 2)))
+                put("start_image", JSONArray(listOf("2", 0)))
+                put("width", width)
+                put("height", height)
+                put("length", numFrames)
+                put("batch_size", 1)
+            })
+        })
+        root.put("6", JSONObject().apply {
+            put("class_type", "KSampler")
+            put("inputs", JSONObject().apply {
+                put("seed", seed)
+                put("steps", 20)
+                put("cfg", 5.0)
+                put("sampler_name", "uni_pc")
+                put("scheduler", "simple")
+                put("denoise", 1.0)
+                put("model", JSONArray(listOf("1", 0)))
+                put("positive", JSONArray(listOf("5", 0)))
+                put("negative", JSONArray(listOf("5", 1)))
+                put("latent_image", JSONArray(listOf("5", 2)))
+            })
+        })
+        root.put("7", JSONObject().apply {
+            put("class_type", "VAEDecode")
+            put("inputs", JSONObject().apply {
+                put("samples", JSONArray(listOf("6", 0)))
+                put("vae", JSONArray(listOf("1", 2)))
+            })
+        })
+        root.put("8", JSONObject().apply {
+            put("class_type", "VHS_VideoCombine")
+            put("inputs", JSONObject().apply {
+                put("images", JSONArray(listOf("7", 0)))
+                put("frame_rate", fps)
+                put("format", "video/h264-mp4")
+                put("filename_prefix", "toon_pilot_wan22")
+                put("save_output", true)
+            })
+        })
+        return root.toString(2)
+    }
 }

@@ -73,8 +73,8 @@ class PartBTests {
     @Test
     fun `3_character sprite library provides 6 layered rigs with verified licenses`() {
         val rigs = CharacterSpriteLibrary.builtInRigs
-        assertEquals(6, rigs.size)
-        val expectedKeys = setOf("chacha_mian", "ali_kid", "sara_kid", "sheru_lion", "billo_cat", "mithu_parrot")
+        assertEquals(7, rigs.size)
+        val expectedKeys = setOf("chacha_mian", "ali_kid", "sara_kid", "sheru_lion", "billo_cat", "mithu_parrot", "original_boy_hero")
         assertEquals(expectedKeys, rigs.map { it.characterKey }.toSet())
 
         rigs.forEach { rig ->
@@ -83,7 +83,7 @@ class PartBTests {
         }
 
         val licenses = CharacterSpriteLibrary.defaultAssetLicenses(channelId = 7L)
-        assertEquals(9, licenses.size) // 6 rigs + audio + bg + sfx
+        assertEquals(10, licenses.size) // 7 rigs + audio + bg + sfx
         assertTrue(licenses.all { it.channelId == 7L && it.ownerVerified })
     }
 

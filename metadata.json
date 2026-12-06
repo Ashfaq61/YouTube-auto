@@ -1,6 +1,6 @@
 {
-  "name": "YT AutoPilot 2",
-  "description": "Autonomous Urdu 2D-Cartoon YouTube Agent",
+  "name": "Toon Pilot",
+  "description": "Toon Pilot — Autonomous AI Cartoon & Cinematic Production Studio",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

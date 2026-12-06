@@ -139,6 +139,19 @@ object CharacterSpriteLibrary {
             isAnimal = true,
             defaultVoicePitch = 1.35f,
             defaultVoiceRate = 1.08f
+        ),
+        CharacterSpriteRig(
+            characterKey = "original_boy_hero",
+            displayNameUrdu = "نیو بوائے (Hero Boy)",
+            role = "Kid",
+            primaryColorRgb = 0xFF1E56A0.toInt(),
+            secondaryColorRgb = 0xFFFBC02D.toInt(),
+            skinOrFurRgb = 0xFFFAD3B2.toInt(),
+            outfitStyle = "HOODIE_DENIM_SNEAKERS",
+            headgearStyle = "TOUSLED_CHESTNUT_HAIR",
+            isAnimal = false,
+            defaultVoicePitch = 1.15f,
+            defaultVoiceRate = 1.0f
         )
     )
 

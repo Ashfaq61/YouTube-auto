@@ -710,6 +710,166 @@ object SilentGagEngine {
         }
     }
 
+    /**
+     * Builds a completely fresh original illustrated cartoon test script:
+     * - Detailed boy character (original_boy_hero: tousled chestnut hair, cobalt hoodie, yellow sneakers)
+     * - Illustrated park backgrounds (>=3 distinct plates)
+     * - Banana peel hazard -> Walking -> Slipping -> Funny dizzy/shocked facial reaction
+     * - Original -18 LUFS music + synchronized slapstick SFX
+     */
+    fun buildNewOriginalBoyParkBananaGagScript(
+        jobNonce: String = System.currentTimeMillis().toString(),
+        videoType: String = "Short"
+    ): SilentGagScriptJson {
+        val boy = "original_boy_hero"
+        val gags = listOf(
+            GagBeatSpec(
+                gagNumber = 1,
+                theme = "park",
+                durationSeconds = 6,
+                backgroundSetting = "park",
+                musicMood = MusicMood.UPBEAT_MARIMBA,
+                setupSummary = "Detailed cartoon boy with tousled chestnut hair and cobalt hoodie strolls cheerfully down sunny illustrated park cobblestone path [$jobNonce]",
+                buildUpSummary = "Boy whistles happily while swinging arms near wooden park bench, unaware of bright curved yellow banana peel ahead",
+                twistSummary = "Close focus reveals curved yellow banana peel with dark tips squarely in boy's stride path",
+                reactionSummary = "Boy widens eyes spotting banana peel a split second too late",
+                cameraSetup = CameraShot.WIDE_ESTABLISHING,
+                cameraReaction = CameraShot.PUSH_IN_REACTION,
+                actors = listOf(
+                    GagActorKeySpec(
+                        characterKey = boy,
+                        startXNorm = 0.24f,
+                        endXNorm = 0.52f,
+                        action = GagActionType.WALK,
+                        startExpression = ComicExpression.HAPPY,
+                        twistExpression = ComicExpression.SHOCKED,
+                        reactionExpression = ComicExpression.SCARED,
+                        reactionBubble = "!"
+                    )
+                ),
+                props = listOf(
+                    GagPropSpec("banana_peel", xNorm = 0.56f, yNorm = 0.78f, isHazard = true)
+                ),
+                sfxCues = listOf(
+                    SfxCueSpec(SfxType.WHOOSH, 1.2f, 0.85f),
+                    SfxCueSpec(SfxType.GASP_CYMBAL, 4.5f, 0.90f)
+                )
+            ),
+            GagBeatSpec(
+                gagNumber = 2,
+                theme = "park",
+                durationSeconds = 7,
+                backgroundSetting = "street",
+                musicMood = MusicMood.SNEAKY_PIZZICATO,
+                setupSummary = "Medium side angle as boy's yellow sneaker lands squarely on the curved banana peel near sunlit park fountain plaza [$jobNonce]",
+                buildUpSummary = "Banana peel shoots forward along cobblestone ground as boy loses balance in mid-step",
+                twistSummary = "Explosive comedic mid-air slip spin with sneakers flying upward and hoodie hood flapping",
+                reactionSummary = "Shocked comical freeze-frame expression mid-air with exaggerated cartoon eyebrows",
+                cameraSetup = CameraShot.MEDIUM_ACTION,
+                cameraReaction = CameraShot.SHAKE_IMPACT,
+                actors = listOf(
+                    GagActorKeySpec(
+                        characterKey = boy,
+                        startXNorm = 0.42f,
+                        endXNorm = 0.60f,
+                        action = GagActionType.SLIP_FALL,
+                        startExpression = ComicExpression.SMUG,
+                        twistExpression = ComicExpression.SHOCKED,
+                        reactionExpression = ComicExpression.DIZZY,
+                        reactionBubble = "?!"
+                    )
+                ),
+                props = listOf(
+                    GagPropSpec("banana_peel", xNorm = 0.50f, yNorm = 0.77f, isHazard = true)
+                ),
+                sfxCues = listOf(
+                    SfxCueSpec(SfxType.SLIP, 2.4f, 0.98f),
+                    SfxCueSpec(SfxType.CARTOON_FALL, 3.6f, 0.95f),
+                    SfxCueSpec(SfxType.THUD, 5.1f, 0.96f)
+                )
+            ),
+            GagBeatSpec(
+                gagNumber = 3,
+                theme = "park",
+                durationSeconds = 7,
+                backgroundSetting = "home",
+                musicMood = MusicMood.TRIUMPH_BOUNCY,
+                setupSummary = "Low angle park lawn recovery near gazebo porch as boy lands gently in soft clover [$jobNonce]",
+                buildUpSummary = "Curved banana peel flops comically onto the top of boy's tousled chestnut hair like a hat",
+                twistSummary = "Boy blinks slowly with lop-sided grin and swirly dizzy comic eyes looking up at the peel",
+                reactionSummary = "Full close-up funny facial reaction with puff cheeks, spiral eyes, and comedic bounce",
+                cameraSetup = CameraShot.WIDE_ESTABLISHING,
+                cameraReaction = CameraShot.PUSH_IN_REACTION,
+                actors = listOf(
+                    GagActorKeySpec(
+                        characterKey = boy,
+                        startXNorm = 0.48f,
+                        endXNorm = 0.50f,
+                        action = GagActionType.BOUNCE,
+                        startExpression = ComicExpression.DIZZY,
+                        twistExpression = ComicExpression.SAD,
+                        reactionExpression = ComicExpression.HAPPY,
+                        reactionBubble = "💫"
+                    )
+                ),
+                props = listOf(
+                    GagPropSpec("banana_peel", xNorm = 0.50f, yNorm = 0.75f, isHazard = true)
+                ),
+                sfxCues = listOf(
+                    SfxCueSpec(SfxType.BOING, 1.8f, 0.95f),
+                    SfxCueSpec(SfxType.DING, 4.9f, 0.92f)
+                )
+            ),
+            GagBeatSpec(
+                gagNumber = 4,
+                theme = "park",
+                durationSeconds = 6,
+                backgroundSetting = "office",
+                musicMood = MusicMood.UPBEAT_MARIMBA,
+                setupSummary = "Boy brushes off cobalt hoodie by park information kiosk sign and grins cheerfully [$jobNonce]",
+                buildUpSummary = "Spotting another curved yellow banana peel near the trash bin, boy exaggeratedly tiptoes in huge slow arc",
+                twistSummary = "Safe heroic leap into trash bin shot — banana peel lands neatly inside bin",
+                reactionSummary = "Big triumphant cartoon thumbs-up and goofy smile close-up",
+                cameraSetup = CameraShot.WIDE_ESTABLISHING,
+                cameraReaction = CameraShot.PUSH_IN_REACTION,
+                actors = listOf(
+                    GagActorKeySpec(
+                        characterKey = boy,
+                        startXNorm = 0.30f,
+                        endXNorm = 0.56f,
+                        action = GagActionType.CELEBRATE_SMUG,
+                        startExpression = ComicExpression.NEUTRAL,
+                        twistExpression = ComicExpression.SMUG,
+                        reactionExpression = ComicExpression.HAPPY,
+                        reactionBubble = "💡"
+                    )
+                ),
+                props = listOf(
+                    GagPropSpec("banana_peel", xNorm = 0.58f, yNorm = 0.78f, isHazard = true)
+                ),
+                sfxCues = listOf(
+                    SfxCueSpec(SfxType.POP, 2.1f, 0.92f),
+                    SfxCueSpec(SfxType.DING, 4.4f, 0.94f)
+                )
+            )
+        )
+
+        return SilentGagScriptJson(
+            titleMetadata = "Original Boy Park Banana Peel Slip [$jobNonce]",
+            descriptionMetadata = "Fresh illustrated cartoon test: original boy walking in park, slipping on banana peel, funny reaction.",
+            tagsMetadata = listOf("cartoon", "animation", "park", "comedy"),
+            videoType = videoType,
+            theme = "park",
+            silentMode = true,
+            disableVoiceAndSubtitles = true,
+            characters = listOf(boy),
+            gags = gags,
+            musicLicense = MusicLicenseGuard.DEFAULT_PROCEDURAL_MUSIC_LICENSE,
+            sfxLicenses = listOf(MusicLicenseGuard.DEFAULT_PROCEDURAL_SFX_LICENSE),
+            rigLicenses = buildRigLicenses(listOf(boy))
+        )
+    }
+
     private fun licenseToJson(l: AudioAssetLicenseSpec): JSONObject = JSONObject().apply {
         put("assetKey", l.assetKey)
         put("title", l.title)

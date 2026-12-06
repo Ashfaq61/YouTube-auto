@@ -49,6 +49,9 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
     val exportedNotebookPath by viewModel.exportedNotebookPath.collectAsState()
     val modeUsedLabel by viewModel.modeUsedLabel.collectAsState()
     val fallbackReasonLabel by viewModel.fallbackReasonLabel.collectAsState()
+    val selectedEngineMode by viewModel.selectedEngineMode.collectAsState()
+    val aiExecutionResult by viewModel.aiExecutionResult.collectAsState()
+    val renderExecutionLogs by viewModel.renderExecutionLogs.collectAsState()
 
     var titleInput by remember(isSilentMode) {
         mutableStateOf(if (isSilentMode) "Funny Banana Peel Street Mishap" else "سچائی کی جیت")
@@ -111,62 +114,15 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                 }
             }
 
-            // 0. Mode Switch Banner (Silent 2D Comedy Default ON vs Legacy Urdu TTS)
+            // 0. Production Engine Mode Selector (AI Illustrated Default — NO Silent Legacy Fallback)
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("engine_mode_selector_card"),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isSilentMode) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("اینیمیشن موڈ (Default: Silent 2D Comedy)", style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = isSilentMode,
-                                onClick = { viewModel.setSilentComedyMode(true, selectedChannelId) },
-                                leadingIcon = { Icon(Icons.Default.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Silent 2D Comedy (Default)") },
-                                modifier = Modifier.testTag("mode_silent_comedy_chip")
-                            )
-                            FilterChip(
-                                selected = !isSilentMode,
-                                onClick = { viewModel.setSilentComedyMode(false, selectedChannelId) },
-                                leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("Urdu TTS + Subtitles") },
-                                modifier = Modifier.testTag("mode_legacy_tts_chip")
-                            )
-                        }
-                        Text(
-                            if (isSilentMode) {
-                                "Urdu TTS، لِپ سنک اور آن اسکرین سب ٹائٹلز بند ہیں — صرف بصری گیگز، 9 چہرے کے تاثرات، -18 LUFS میوزک + لائسنس یافتہ SFX۔"
-                            } else {
-                                "کلاسک اردو آواز (TTS + Lip-Sync) اور جلے ہوئے نستعلیق سب ٹائٹلز فعال ہیں۔"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // 0B. Zero Paid API / Hybrid Free AI Engine ($0.00 Guard) + Mode Used Card
-            item {
-                val activeMode = silentRenderResult?.modeUsed ?: hybridPlan?.modeUsed ?: modeUsedLabel
-                val activeReason = silentRenderResult?.fallbackReason
-                    ?: hybridPlan?.fallbackReason
-                    ?: fallbackReasonLabel
-                Card(
-                    modifier = Modifier.fillMaxWidth().testTag("hybrid_free_ai_card"),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (activeMode == "FREE_AI_KEYFRAME") {
-                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
+                        containerColor = when (selectedEngineMode) {
+                            "AI_ILLUSTRATED" -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            "LEGACY_VECTOR_RIG" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
                         }
                     )
                 ) {
@@ -176,12 +132,98 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Hybrid Free AI Engine ($0.00 Guard)", style = MaterialTheme.typography.titleSmall)
+                            Text("Production Engine Mode", style = MaterialTheme.typography.titleSmall)
                             Badge(
-                                containerColor = if (activeMode == "FREE_AI_KEYFRAME") {
+                                containerColor = if (selectedEngineMode == "AI_ILLUSTRATED") {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.secondary
+                                    MaterialTheme.colorScheme.error
+                                }
+                            ) {
+                                Text(
+                                    if (selectedEngineMode == "AI_ILLUSTRATED") {
+                                        "Old Vector: DISABLED"
+                                    } else {
+                                        "Old Renderer: ACTIVE (Explicit)"
+                                    }
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedEngineMode == "AI_ILLUSTRATED",
+                                    onClick = { viewModel.setProductionEngineMode("AI_ILLUSTRATED", selectedChannelId) },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("AI Illustrated (Default)") },
+                                    modifier = Modifier.testTag("mode_ai_illustrated_chip")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = selectedEngineMode == "LEGACY_VECTOR_RIG",
+                                    onClick = { viewModel.setProductionEngineMode("LEGACY_VECTOR_RIG", selectedChannelId) },
+                                    leadingIcon = { Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Legacy Vector Rig (Explicit Only)") },
+                                    modifier = Modifier.testTag("mode_silent_comedy_chip")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = selectedEngineMode == "LEGACY_URDU_TTS",
+                                    onClick = { viewModel.setProductionEngineMode("LEGACY_URDU_TTS", selectedChannelId) },
+                                    leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Legacy Urdu TTS") },
+                                    modifier = Modifier.testTag("mode_legacy_tts_chip")
+                                )
+                            }
+                        }
+                        Text(
+                            when (selectedEngineMode) {
+                                "AI_ILLUSTRATED" ->
+                                    "Z-Image-Turbo + Wan 2.2 ($0.00 Free GPU Cap). If no GPU endpoint is connected, jobs FAIL cleanly — zero fallback to stick/vector renderer."
+                                "LEGACY_VECTOR_RIG" ->
+                                    "⚠️ Explicitly running old procedural vector rig renderer (only for manual inspection)."
+                                else ->
+                                    "Legacy Urdu TTS (Voice + Lip-Sync + Burnt-in Subtitles)."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 0B. Zero Paid API / Hybrid Free AI Engine ($0.00 Guard) + Engine Provenance Card
+            item {
+                val activeMode = aiExecutionResult?.modeUsed
+                    ?: silentRenderResult?.modeUsed
+                    ?: modeUsedLabel
+                val activeReason = aiExecutionResult?.errorReason?.takeIf { it.isNotBlank() }
+                    ?: silentRenderResult?.fallbackReason?.takeIf { it.isNotBlank() }
+                    ?: fallbackReasonLabel
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("hybrid_free_ai_card"),
+                    colors = CardDefaults.cardColors(
+                        containerColor = when (activeMode) {
+                            "FREE_AI_VIDEO", "FREE_AI_KEYFRAME" -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                            "FREE_AI_FAILED" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Free AI Engine ($0.00 Cap)", style = MaterialTheme.typography.titleSmall)
+                            Badge(
+                                containerColor = when (activeMode) {
+                                    "FREE_AI_VIDEO", "FREE_AI_KEYFRAME" -> MaterialTheme.colorScheme.primary
+                                    "FREE_AI_FAILED" -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.secondary
                                 },
                                 modifier = Modifier.testTag("mode_used_badge")
                             ) {
@@ -191,49 +233,54 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
 
                         if (activeReason.isNotBlank()) {
                             Text(
-                                "Fallback reason: $activeReason",
+                                if (activeMode == "FREE_AI_FAILED") "Failure Reason: $activeReason" else "Status Detail: $activeReason",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.testTag("fallback_reason_text")
                             )
                         }
 
-                        val imgModel = hybridPlan?.imageModelId ?: "Tongyi-MAI/Z-Image-Turbo"
-                        val vidModel = hybridPlan?.videoModelId ?: "Wan-AI/Wan2.2-TI2V-5B"
+                        val imgModel = aiExecutionResult?.actualImageModelId
+                            ?: hybridPlan?.imageModelId
+                            ?: "Tongyi-MAI/Z-Image-Turbo"
+                        val vidModel = aiExecutionResult?.actualVideoModelId
+                            ?: hybridPlan?.videoModelId
+                            ?: "Wan-AI/Wan2.2-TI2V-5B"
                         Text(
                             "Image: $imgModel • Video: $vidModel • Spend Cap: $0.00",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        hybridPlan?.let { plan ->
-                            Text(
-                                "Artist Plan: ${plan.characterSheets.size} Character Sheets (Front/Side/3-4 + 9 expr) • ${plan.backgroundPlates.size} Painterly Plates • ${plan.shotPlans.size} Camera Shots",
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                        Button(
+                            onClick = { viewModel.runNewOriginalBoyParkBananaTest(selectedChannelId, videoType) },
+                            enabled = !isProducing,
+                            modifier = Modifier.fillMaxWidth().testTag("run_new_boy_banana_test_button")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Run New Boy Park Banana Test (Fresh AI Pipeline)")
                         }
 
                         if (gpuStatuses.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(gpuStatuses) { gpu ->
-                                    AssistChip(
-                                        onClick = {},
-                                        label = {
-                                            val stateStr = when {
-                                                gpu.available -> "READY"
-                                                gpu.quotaExhausted -> "QUOTA_429"
-                                                else -> "OFFLINE"
-                                            }
-                                            Text("${gpu.provider.id}: $stateStr")
-                                        }
-                                    )
+                            Text("Provider Connection Status:", style = MaterialTheme.typography.labelMedium)
+                            gpuStatuses.filter { it.provider.id != "LOCAL_RIG_SILENT" }.forEach { gpu ->
+                                val badge = when {
+                                    gpu.available -> "ONLINE (${gpu.estimatedVramGb}GB)"
+                                    gpu.quotaExhausted -> "QUOTA_429"
+                                    else -> "OFFLINE"
                                 }
+                                Text(
+                                    "• ${gpu.provider.displayName}: $badge — ${gpu.detail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (gpu.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
                             }
                         }
 
                         Text(
                             "Free AI Queue: ${freeAiJobs.size} jobs • Cache: ${modelCacheEntries.size} workflows/notebooks" +
-                                (lastDispatchSummary?.let { " • Last: ${it.jobsSucceeded} AI / ${it.jobsFallback} Fallback" } ?: ""),
+                                (lastDispatchSummary?.let { " • Last: ${it.jobsSucceeded} AI / ${it.jobsFallback} Failed" } ?: ""),
                             style = MaterialTheme.typography.labelSmall
                         )
 
@@ -283,6 +330,45 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Retry Free Queue")
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 0C. AI Engine Provenance & Render Execution Logs Card
+            if (aiExecutionResult != null || renderExecutionLogs.isNotEmpty()) {
+                val exec = aiExecutionResult
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("ai_provenance_card"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Engine Provenance & Execution Logs", style = MaterialTheme.typography.titleSmall)
+                            if (exec != null) {
+                                val timeFormatted = remember(exec.generationTimestampMs) {
+                                    java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                                        .format(java.util.Date(exec.generationTimestampMs))
+                                }
+                                Text("Inference Status: ${exec.inferenceStatus}", style = MaterialTheme.typography.labelMedium, color = if (exec.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                Text("Provider: ${exec.providerName} (${exec.gpuExecutionProvider})", style = MaterialTheme.typography.labelSmall)
+                                Text("Image Model: ${exec.actualImageModelId}", style = MaterialTheme.typography.labelSmall)
+                                Text("Video Model: ${exec.actualVideoModelId}", style = MaterialTheme.typography.labelSmall)
+                                Text("Timestamp: $timeFormatted", style = MaterialTheme.typography.labelSmall)
+                                val imgs = (listOfNotNull(exec.characterSheetFile) + exec.backgroundPlateFiles + exec.sceneKeyframeFiles)
+                                    .joinToString(", ") { it.name }.ifBlank { "None" }
+                                val vids = exec.generatedVideoFiles.joinToString(", ") { it.name }.ifBlank { "None" }
+                                Text("Image Files: $imgs", style = MaterialTheme.typography.labelSmall)
+                                Text("Video Files: $vids", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (renderExecutionLogs.isNotEmpty()) {
+                                Text("Execution Logs (${renderExecutionLogs.size} lines):", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    renderExecutionLogs.takeLast(12).joinToString("\n"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -598,7 +684,7 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                 }
             }
 
-            // 4A. Silent Comedy Gag Breakdown & Render Trigger
+            // 4A. Silent Comedy / AI Illustrated Gag Breakdown & Render Trigger
             if (silentScript != null && isSilentMode) {
                 val gScript = silentScript!!
                 item {
@@ -609,7 +695,13 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                     ) {
                         Icon(Icons.Default.VideoCall, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Silent 2D MP4 (${gScript.targetWidth()}x${gScript.targetHeight()}) رینڈر کریں اور منظوری کی قطار میں بھیجیں")
+                        Text(
+                            if (selectedEngineMode == "LEGACY_VECTOR_RIG") {
+                                "⚠️ Render Legacy Vector Rig (${gScript.targetWidth()}x${gScript.targetHeight()})"
+                            } else {
+                                "Generate AI Illustrated MP4 (${gScript.targetWidth()}x${gScript.targetHeight()}) — No Legacy Fallback"
+                            }
+                        )
                     }
                 }
 

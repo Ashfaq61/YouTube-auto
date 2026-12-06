@@ -126,6 +126,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.mlkit.text.recognition)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   // testImplementation(libs.androidx.compose.ui.test.junit4)

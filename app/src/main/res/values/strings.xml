@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Toon Pilot</string>
+    <string name="web_operator_accessibility_desc">Optional user-enabled assistant for AI Web Operator screen reading and gesture automation when you explicitly press Start.</string>
 </resources>

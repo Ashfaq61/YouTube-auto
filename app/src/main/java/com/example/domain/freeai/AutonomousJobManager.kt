@@ -6,12 +6,13 @@ import com.example.data.local.FreeAiJobEntity
 import com.example.data.local.FreeAiModelCacheEntity
 import com.example.data.secure.ApiProvider
 import com.example.data.secure.SecurePrefs
+import com.example.domain.cartoon.SilentGagScriptJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 data class AutonomousDispatchSummary(
-    val modeUsed: String, // FREE_AI_KEYFRAME or RIG_SILENT
+    val modeUsed: String, // FREE_AI_KEYFRAME, FREE_AI_VIDEO, or FREE_AI_FAILED
     val fallbackReason: String,
     val providerSelected: FreeGpuProviderType,
     val modelSelected: String,
@@ -19,6 +20,24 @@ data class AutonomousDispatchSummary(
     val jobsSucceeded: Int,
     val jobsFallback: Int,
     val totalEstimatedCostUsd: Double
+)
+
+data class AiProductionExecutionResult(
+    val success: Boolean,
+    val inferenceStatus: String, // SUCCEEDED, FAILED_PROVIDER_UNCONFIGURED, FAILED_IMAGE_GENERATION, FAILED_VIDEO_GENERATION, BLOCKED_ZERO_SPEND
+    val modeUsed: String, // FREE_AI_KEYFRAME, FREE_AI_VIDEO, FREE_AI_FAILED
+    val errorReason: String,
+    val actualImageModelId: String,
+    val actualVideoModelId: String,
+    val providerName: String,
+    val gpuExecutionProvider: String,
+    val characterSheetFile: File? = null,
+    val backgroundPlateFiles: List<File> = emptyList(),
+    val sceneKeyframeFiles: List<File> = emptyList(),
+    val generatedVideoFiles: List<File> = emptyList(),
+    val providerStatuses: List<FreeQuotaStatus> = emptyList(),
+    val executionLogs: List<String> = emptyList(),
+    val generationTimestampMs: Long = System.currentTimeMillis()
 )
 
 interface FreeAiSettingsProvider {
@@ -50,11 +69,10 @@ class SecurePrefsFreeAiSettingsProvider(
 
 /**
  * Autonomous Job Manager for Zero Paid API / Free AI Engine Mode:
- * - Model selection (Z-Image-Turbo, FLUX.1-schnell, Wan 2.2, Wan-Animate-2, LTX-2.5, ToonCrafter)
+ * - Real end-to-end AI execution (Z-Image-Turbo image generation + Wan 2.2 video generation)
  * - GPU availability detection & free quota monitoring
- * - Room-backed persistent job queue with retry & recovery
- * - Model & asset download cache with LRU size enforcement
- * - Strict $0.00 Zero-Spend Protection
+ * - Room-backed persistent job queue with retry, recovery, and provenance logs
+ * - Strictly disables silent fallback to legacy vector renderer
  */
 class AutonomousJobManager(
     private val dao: AppDao,
@@ -86,15 +104,15 @@ class AutonomousJobManager(
         config: FreeGpuEndpointConfig = currentEndpointConfig()
     ): List<FreeQuotaStatus> = withContext(Dispatchers.IO) {
         val remoteStatuses = adapters.map { it.probeAvailability(config) }
-        val localRig = FreeQuotaStatus(
+        val localLegacy = FreeQuotaStatus(
             provider = FreeGpuProviderType.LOCAL_RIG_SILENT,
-            available = true,
+            available = false, // Never chosen automatically as an AI provider
             quotaExhausted = false,
             estimatedVramGb = 0,
-            hardwareLabel = "On-Device CPU/MediaCodec",
-            detail = "Always available $0.00 fallback (Rig Silent)"
+            hardwareLabel = "Legacy Vector Canvas (Explicit Mode Only)",
+            detail = "Disabled in AI Illustrated Mode (only runs if explicitly selected)"
         )
-        remoteStatuses + localRig
+        remoteStatuses + localLegacy
     }
 
     fun selectModelForTask(
@@ -121,6 +139,321 @@ class AutonomousJobManager(
         ) ?: FreeAiModelCatalog.catalog.first()
     }
 
+    /**
+     * Runs the complete real AI generation workflow for a production job:
+     * 1. Probes remote free GPU providers ($0.00 spend guard enforced).
+     * 2. If none available, FAILS cleanly with exact connection status (no legacy vector fallback!).
+     * 3. Dispatches, polls, and downloads character sheet + background plates + gag keyframes (Z-Image-Turbo).
+     * 4. Dispatches, polls, and downloads video animation clip (Wan 2.2 / LTX-2.5) conditioned on keyframe.
+     */
+    suspend fun runFullAiProduction(
+        channelId: Long,
+        queueJobId: Long,
+        script: SilentGagScriptJson,
+        plan: HybridProductionPlan,
+        assetOutputDir: File,
+        jobNonce: String = System.currentTimeMillis().toString()
+    ): AiProductionExecutionResult = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val config = currentEndpointConfig()
+        val logs = mutableListOf<String>()
+        logs.add("[$nowMs] Starting Free AI Production (jobId=$queueJobId, nonce=$jobNonce, spendCap=$${"%.2f".format(config.spendingLimitUsd)})")
+
+        val statuses = detectAllGpuProviders(config)
+        statuses.filter { it.provider != FreeGpuProviderType.LOCAL_RIG_SILENT }.forEach { st ->
+            logs.add("PROBE ${st.provider.id}: available=${st.available}, vram=${st.estimatedVramGb}GB, detail=${st.detail}")
+        }
+
+        val readyAdapter = adapters.firstOrNull { adapter ->
+            statuses.any { it.provider == adapter.providerType && it.available && !it.quotaExhausted }
+        }
+        val readyStatus = readyAdapter?.let { a -> statuses.firstOrNull { it.provider == a.providerType } }
+
+        val imageModelId = selectModelForTask("SCENE_KEYFRAME", readyStatus?.estimatedVramGb ?: 15, readyAdapter?.providerType ?: FreeGpuProviderType.FREE_COMFYUI).modelId
+        val videoModelId = selectModelForTask("VIDEO_CLIP", readyStatus?.estimatedVramGb ?: 15, readyAdapter?.providerType ?: FreeGpuProviderType.FREE_COMFYUI).modelId
+
+        if (readyAdapter == null) {
+            val quotaHit = statuses.firstOrNull { it.quotaExhausted }
+            val reason = if (quotaHit != null) {
+                ZeroSpendGuard.formatQuotaExhaustedNotice(quotaHit.provider, quotaHit.retryAfterSeconds)
+            } else {
+                val summary = statuses.filter { it.provider != FreeGpuProviderType.LOCAL_RIG_SILENT }
+                    .joinToString("; ") { "${it.provider.displayName}: ${it.detail}" }
+                "No Free AI GPU provider connected ($summary). Legacy vector fallback is DISABLED."
+            }
+            logs.add("ABORT: $reason")
+            dao.insertFreeAiJob(
+                FreeAiJobEntity(
+                    channelId = channelId,
+                    queueJobId = queueJobId,
+                    taskType = "PROVIDER_PROBE",
+                    prompt = script.titleMetadata,
+                    modelId = imageModelId,
+                    gpuProvider = "NONE_ONLINE",
+                    status = "FAILED_PROVIDER_UNCONFIGURED",
+                    modeUsed = "FREE_AI_FAILED",
+                    fallbackReason = reason,
+                    lastError = reason,
+                    providerUsedHardware = "NONE",
+                    executionLog = logs.joinToString("\n"),
+                    createdAt = nowMs,
+                    updatedAt = nowMs
+                )
+            )
+            return@withContext AiProductionExecutionResult(
+                success = false,
+                inferenceStatus = "FAILED_PROVIDER_UNCONFIGURED",
+                modeUsed = "FREE_AI_FAILED",
+                errorReason = reason,
+                actualImageModelId = imageModelId,
+                actualVideoModelId = videoModelId,
+                providerName = "NONE",
+                gpuExecutionProvider = "UNAVAILABLE",
+                providerStatuses = statuses,
+                executionLogs = logs,
+                generationTimestampMs = nowMs
+            )
+        }
+
+        val gpuHardware = readyStatus?.hardwareLabel?.ifBlank { readyAdapter.providerType.displayName }
+            ?: readyAdapter.providerType.displayName
+        val zeroCheck = ZeroSpendGuard.evaluateProviderDispatch(
+            providerNameOrUrl = readyAdapter.providerType.id,
+            modelId = imageModelId,
+            estimatedCostUsd = 0.0,
+            spendingLimitUsd = config.spendingLimitUsd,
+            freeAiModeEnabled = config.freeAiModeEnabled
+        )
+        if (!zeroCheck.allowed) {
+            logs.add("ZERO_SPEND_BLOCK: ${zeroCheck.blockedReason}")
+            return@withContext AiProductionExecutionResult(
+                success = false,
+                inferenceStatus = "BLOCKED_ZERO_SPEND",
+                modeUsed = "FREE_AI_FAILED",
+                errorReason = zeroCheck.blockedReason,
+                actualImageModelId = imageModelId,
+                actualVideoModelId = videoModelId,
+                providerName = readyAdapter.providerType.id,
+                gpuExecutionProvider = gpuHardware,
+                providerStatuses = statuses,
+                executionLogs = logs,
+                generationTimestampMs = nowMs
+            )
+        }
+
+        val jobOutDir = File(assetOutputDir, "job_${queueJobId}_$jobNonce").apply { mkdirs() }
+        val width = script.targetWidth()
+        val height = script.targetHeight()
+
+        // Step A: Generate Character Turnaround Reference Sheet (fresh, never cached)
+        var charSheetFile: File? = null
+        val leadSheet = plan.characterSheets.firstOrNull()
+        if (leadSheet != null) {
+            val charSeed = leadSheet.consistencySeed + (jobNonce.hashCode().toLong() and 0xFFL)
+            val charRes = readyAdapter.submitImageJob(
+                config = config,
+                modelId = imageModelId,
+                prompt = "${leadSheet.referencePrompt} [run=$jobNonce]",
+                negativePrompt = leadSheet.negativePrompt,
+                width = width,
+                height = height,
+                seed = charSeed,
+                outputDir = jobOutDir
+            )
+            logs.addAll(charRes.executionLogs)
+            persistAiJobRecord(channelId, queueJobId, "CHARACTER_SHEET", leadSheet.referencePrompt, imageModelId, readyAdapter.providerType, gpuHardware, charRes, nowMs)
+            if (!charRes.success || charRes.downloadedFilePath.isBlank()) {
+                val err = "Character reference generation failed on ${readyAdapter.providerType.displayName}: ${charRes.fallbackReason}"
+                return@withContext AiProductionExecutionResult(
+                    success = false,
+                    inferenceStatus = "FAILED_IMAGE_GENERATION",
+                    modeUsed = "FREE_AI_FAILED",
+                    errorReason = err,
+                    actualImageModelId = imageModelId,
+                    actualVideoModelId = videoModelId,
+                    providerName = readyAdapter.providerType.id,
+                    gpuExecutionProvider = gpuHardware,
+                    providerStatuses = statuses,
+                    executionLogs = logs,
+                    generationTimestampMs = nowMs
+                )
+            }
+            charSheetFile = File(charRes.downloadedFilePath)
+        }
+
+        // Step B: Generate >=3 Distinct Background Plates
+        val bgFiles = mutableListOf<File>()
+        plan.backgroundPlates.take(3).forEachIndexed { idx, plate ->
+            val plateSeed = HybridAiCartoonEngine.seedForCharacter("${plate.plateKey}_$jobNonce")
+            val bgRes = readyAdapter.submitImageJob(
+                config = config,
+                modelId = imageModelId,
+                prompt = "${plate.prompt} [run=$jobNonce]",
+                negativePrompt = "characters, people, text, watermark, blurry",
+                width = width,
+                height = height,
+                seed = plateSeed,
+                outputDir = jobOutDir
+            )
+            logs.addAll(bgRes.executionLogs)
+            persistAiJobRecord(channelId, queueJobId, "BACKGROUND_PLATE", plate.prompt, imageModelId, readyAdapter.providerType, gpuHardware, bgRes, nowMs)
+            if (!bgRes.success || bgRes.downloadedFilePath.isBlank()) {
+                val err = "Background plate #${idx + 1} failed: ${bgRes.fallbackReason}"
+                return@withContext AiProductionExecutionResult(
+                    success = false,
+                    inferenceStatus = "FAILED_IMAGE_GENERATION",
+                    modeUsed = "FREE_AI_FAILED",
+                    errorReason = err,
+                    actualImageModelId = imageModelId,
+                    actualVideoModelId = videoModelId,
+                    providerName = readyAdapter.providerType.id,
+                    gpuExecutionProvider = gpuHardware,
+                    characterSheetFile = charSheetFile,
+                    backgroundPlateFiles = bgFiles,
+                    providerStatuses = statuses,
+                    executionLogs = logs,
+                    generationTimestampMs = nowMs
+                )
+            }
+            bgFiles.add(File(bgRes.downloadedFilePath))
+        }
+
+        // Step C: Generate Fresh Scene Keyframe Artworks for Each Gag
+        val sceneFiles = mutableListOf<File>()
+        val primaryShots = script.gags.mapIndexed { idx, gag ->
+            plan.shotPlans.firstOrNull { it.gagNumber == gag.gagNumber && it.shotIndex == 1 }
+                ?: plan.shotPlans[idx % plan.shotPlans.size]
+        }
+        primaryShots.forEachIndexed { idx, shot ->
+            val shotSeed = (leadSheet?.consistencySeed ?: 2026L) + (idx * 37L) + (jobNonce.hashCode().toLong() and 0xFFL)
+            val sceneRes = readyAdapter.submitImageJob(
+                config = config,
+                modelId = imageModelId,
+                prompt = "${shot.prompt} [shot=${idx + 1}, run=$jobNonce]",
+                negativePrompt = "text, subtitle, watermark, stick figure, flat circle, blurry",
+                width = width,
+                height = height,
+                seed = shotSeed,
+                outputDir = jobOutDir
+            )
+            logs.addAll(sceneRes.executionLogs)
+            persistAiJobRecord(channelId, queueJobId, "SCENE_KEYFRAME", shot.prompt, imageModelId, readyAdapter.providerType, gpuHardware, sceneRes, nowMs)
+            if (!sceneRes.success || sceneRes.downloadedFilePath.isBlank()) {
+                val err = "Scene keyframe #${idx + 1} failed: ${sceneRes.fallbackReason}"
+                return@withContext AiProductionExecutionResult(
+                    success = false,
+                    inferenceStatus = "FAILED_IMAGE_GENERATION",
+                    modeUsed = "FREE_AI_FAILED",
+                    errorReason = err,
+                    actualImageModelId = imageModelId,
+                    actualVideoModelId = videoModelId,
+                    providerName = readyAdapter.providerType.id,
+                    gpuExecutionProvider = gpuHardware,
+                    characterSheetFile = charSheetFile,
+                    backgroundPlateFiles = bgFiles,
+                    sceneKeyframeFiles = sceneFiles,
+                    providerStatuses = statuses,
+                    executionLogs = logs,
+                    generationTimestampMs = nowMs
+                )
+            }
+            sceneFiles.add(File(sceneRes.downloadedFilePath))
+        }
+
+        // Step D: Generate AI Video Motion Clip via Wan 2.2 / Video Model conditioned on keyframe
+        val videoFiles = mutableListOf<File>()
+        val leadKeyframe = sceneFiles.firstOrNull() ?: charSheetFile
+        val videoPrompt = primaryShots.firstOrNull()?.prompt ?: script.titleMetadata
+        val videoRes = readyAdapter.submitVideoJob(
+            config = config,
+            videoModelId = videoModelId,
+            referenceImageFile = leadKeyframe,
+            prompt = "$videoPrompt, smooth 2D cartoon character walking and banana peel slapstick motion, expressive reaction",
+            negativePrompt = "static image, frozen frames, text, watermark, deformed limbs",
+            width = width,
+            height = height,
+            seed = (leadSheet?.consistencySeed ?: 2026L) + 999L,
+            outputDir = jobOutDir
+        )
+        logs.addAll(videoRes.executionLogs)
+        persistAiJobRecord(channelId, queueJobId, "VIDEO_CLIP", videoPrompt, videoModelId, readyAdapter.providerType, gpuHardware, videoRes, nowMs)
+
+        if (!videoRes.success || videoRes.downloadedFilePath.isBlank()) {
+            val err = "Video generation ($videoModelId) failed on ${readyAdapter.providerType.displayName}: ${videoRes.fallbackReason}"
+            return@withContext AiProductionExecutionResult(
+                success = false,
+                inferenceStatus = "FAILED_VIDEO_GENERATION",
+                modeUsed = "FREE_AI_FAILED",
+                errorReason = err,
+                actualImageModelId = imageModelId,
+                actualVideoModelId = videoModelId,
+                providerName = readyAdapter.providerType.id,
+                gpuExecutionProvider = gpuHardware,
+                characterSheetFile = charSheetFile,
+                backgroundPlateFiles = bgFiles,
+                sceneKeyframeFiles = sceneFiles,
+                providerStatuses = statuses,
+                executionLogs = logs,
+                generationTimestampMs = nowMs
+            )
+        }
+        videoFiles.add(File(videoRes.downloadedFilePath))
+
+        logs.add("SUCCESS: All AI images (${1 + bgFiles.size + sceneFiles.size}) & video clips (${videoFiles.size}) downloaded cleanly at $0.00.")
+
+        AiProductionExecutionResult(
+            success = true,
+            inferenceStatus = "SUCCEEDED",
+            modeUsed = "FREE_AI_VIDEO",
+            errorReason = "",
+            actualImageModelId = imageModelId,
+            actualVideoModelId = videoModelId,
+            providerName = readyAdapter.providerType.id,
+            gpuExecutionProvider = gpuHardware,
+            characterSheetFile = charSheetFile,
+            backgroundPlateFiles = bgFiles,
+            sceneKeyframeFiles = sceneFiles,
+            generatedVideoFiles = videoFiles,
+            providerStatuses = statuses,
+            executionLogs = logs,
+            generationTimestampMs = nowMs
+        )
+    }
+
+    private suspend fun persistAiJobRecord(
+        channelId: Long,
+        queueJobId: Long,
+        taskType: String,
+        prompt: String,
+        modelId: String,
+        provider: FreeGpuProviderType,
+        hardwareLabel: String,
+        res: FreeGpuDispatchResult,
+        nowMs: Long
+    ) {
+        dao.insertFreeAiJob(
+            FreeAiJobEntity(
+                channelId = channelId,
+                queueJobId = queueJobId,
+                taskType = taskType,
+                prompt = prompt,
+                modelId = modelId,
+                gpuProvider = provider.id,
+                status = if (res.success) "COMPLETED" else if (res.quotaExhausted) "QUOTA_EXHAUSTED" else "FAILED",
+                modeUsed = res.modeUsed,
+                fallbackReason = res.fallbackReason,
+                remoteJobId = res.remoteJobId,
+                outputAssetPath = res.downloadedFilePath,
+                estimatedCostUsd = 0.0,
+                lastError = res.fallbackReason,
+                providerUsedHardware = hardwareLabel,
+                executionLog = res.executionLogs.joinToString("\n"),
+                createdAt = nowMs,
+                updatedAt = nowMs
+            )
+        )
+    }
+
     suspend fun enqueuePlanJobs(
         channelId: Long,
         queueJobId: Long,
@@ -139,7 +472,7 @@ class AutonomousJobManager(
                     negativePrompt = sheet.negativePrompt,
                     characterKey = sheet.characterKey,
                     modelId = plan.imageModelId,
-                    gpuProvider = FreeGpuProviderType.HF_ZEROGPU.id,
+                    gpuProvider = FreeGpuProviderType.FREE_COMFYUI.id,
                     status = "QUEUED",
                     modeUsed = plan.modeUsed,
                     fallbackReason = plan.fallbackReason,
@@ -159,7 +492,7 @@ class AutonomousJobManager(
                     taskType = "BACKGROUND_PLATE",
                     prompt = plate.prompt,
                     modelId = plan.imageModelId,
-                    gpuProvider = FreeGpuProviderType.HF_ZEROGPU.id,
+                    gpuProvider = FreeGpuProviderType.FREE_COMFYUI.id,
                     status = "QUEUED",
                     modeUsed = plan.modeUsed,
                     fallbackReason = plan.fallbackReason,
@@ -187,12 +520,13 @@ class AutonomousJobManager(
 
         val pending = dao.getPendingFreeAiJobsOnce().filter { it.nextRetryAt <= nowMs }
         var succeeded = 0
-        var fallbacks = 0
-        var lastFallbackReason = ""
+        var failures = 0
+        var lastErrorReason = ""
+        val outDir = File(cacheRootDir, "outputs").apply { mkdirs() }
 
         pending.forEach { job ->
             val spendGuard = ZeroSpendGuard.evaluateProviderDispatch(
-                providerNameOrUrl = readyAdapter?.providerType?.id ?: "LOCAL_RIG_SILENT",
+                providerNameOrUrl = readyAdapter?.providerType?.id ?: "FREE_COMFYUI",
                 modelId = job.modelId,
                 estimatedCostUsd = job.estimatedCostUsd,
                 spendingLimitUsd = config.spendingLimitUsd,
@@ -202,14 +536,14 @@ class AutonomousJobManager(
                 dao.updateFreeAiJob(
                     job.copy(
                         status = "BLOCKED_ZERO_SPEND",
-                        modeUsed = "RIG_SILENT",
+                        modeUsed = "FREE_AI_FAILED",
                         fallbackReason = spendGuard.blockedReason,
                         lastError = spendGuard.blockedReason,
                         updatedAt = nowMs
                     )
                 )
-                lastFallbackReason = spendGuard.blockedReason
-                fallbacks++
+                lastErrorReason = spendGuard.blockedReason
+                failures++
                 return@forEach
             }
 
@@ -218,19 +552,20 @@ class AutonomousJobManager(
                 val reason = if (quotaHit != null) {
                     ZeroSpendGuard.formatQuotaExhaustedNotice(quotaHit.provider, quotaHit.retryAfterSeconds)
                 } else {
-                    "No free GPU provider online (HF ZeroGPU / Kaggle / Colab Bridge / ComfyUI) — fell back to Rig Silent ($0)"
+                    "No free GPU provider online (ComfyUI / HF ZeroGPU / Kaggle / Colab Bridge) — legacy fallback disabled"
                 }
-                lastFallbackReason = reason
+                lastErrorReason = reason
                 dao.updateFreeAiJob(
                     job.copy(
-                        gpuProvider = FreeGpuProviderType.LOCAL_RIG_SILENT.id,
-                        status = "FALLBACK_RIG",
-                        modeUsed = "RIG_SILENT",
+                        gpuProvider = "NONE_ONLINE",
+                        status = "FAILED_RETRYABLE",
+                        modeUsed = "FREE_AI_FAILED",
                         fallbackReason = reason,
+                        lastError = reason,
                         updatedAt = nowMs
                     )
                 )
-                fallbacks++
+                failures++
                 return@forEach
             }
 
@@ -247,7 +582,8 @@ class AutonomousJobManager(
                 negativePrompt = job.negativePrompt,
                 width = 1080,
                 height = 1920,
-                seed = seed
+                seed = seed,
+                outputDir = outDir
             )
 
             if (dispatch.success) {
@@ -256,10 +592,13 @@ class AutonomousJobManager(
                     job.copy(
                         modelId = model.modelId,
                         gpuProvider = dispatch.providerUsed.id,
-                        status = "DISPATCHED",
-                        modeUsed = "FREE_AI_KEYFRAME",
+                        status = "COMPLETED",
+                        modeUsed = dispatch.modeUsed,
                         fallbackReason = "",
                         remoteJobId = dispatch.remoteJobId,
+                        outputAssetPath = dispatch.downloadedFilePath,
+                        providerUsedHardware = dispatch.hardwareLabel,
+                        executionLog = dispatch.executionLogs.joinToString("\n"),
                         updatedAt = nowMs
                     )
                 )
@@ -267,26 +606,27 @@ class AutonomousJobManager(
                 val nextRetryCount = job.retryCount + 1
                 val canRetry = !dispatch.quotaExhausted && nextRetryCount < job.maxRetries
                 val backoffMs = (30_000L shl job.retryCount.coerceAtMost(4))
-                lastFallbackReason = dispatch.fallbackReason
-                fallbacks++
+                lastErrorReason = dispatch.fallbackReason
+                failures++
                 dao.updateFreeAiJob(
                     job.copy(
-                        gpuProvider = FreeGpuProviderType.LOCAL_RIG_SILENT.id,
-                        status = if (canRetry) "FAILED_RETRYABLE" else "FALLBACK_RIG",
-                        modeUsed = "RIG_SILENT",
+                        gpuProvider = dispatch.providerUsed.id,
+                        status = if (canRetry) "FAILED_RETRYABLE" else "FAILED",
+                        modeUsed = "FREE_AI_FAILED",
                         fallbackReason = dispatch.fallbackReason,
                         retryCount = nextRetryCount,
                         nextRetryAt = if (canRetry) nowMs + backoffMs else 0L,
                         lastError = dispatch.fallbackReason,
+                        executionLog = dispatch.executionLogs.joinToString("\n"),
                         updatedAt = nowMs
                     )
                 )
             }
         }
 
-        val modeUsed = if (succeeded > 0) "FREE_AI_KEYFRAME" else "RIG_SILENT"
-        val summaryReason = if (succeeded > 0) "" else lastFallbackReason.ifBlank {
-            statuses.firstOrNull { !it.available }?.detail ?: "Free GPU inactive — Rig Silent used ($0)"
+        val modeUsed = if (succeeded > 0) "FREE_AI_KEYFRAME" else "FREE_AI_FAILED"
+        val summaryReason = if (succeeded > 0) "" else lastErrorReason.ifBlank {
+            statuses.firstOrNull { !it.available }?.detail ?: "Free GPU offline"
         }
 
         dao.appendAuditLog(
@@ -296,24 +636,24 @@ class AutonomousJobManager(
                 action = "QUEUE_PROCESSED",
                 targetRef = "jobs:${pending.size}",
                 policyDecision = "ZERO_SPEND_ALLOWED",
-                details = "mode=$modeUsed, ok=$succeeded, fallback=$fallbacks, cost=$0.00"
+                details = "mode=$modeUsed, ok=$succeeded, failed=$failures, cost=$0.00"
             )
         )
 
         AutonomousDispatchSummary(
             modeUsed = modeUsed,
             fallbackReason = summaryReason,
-            providerSelected = readyAdapter?.providerType ?: FreeGpuProviderType.LOCAL_RIG_SILENT,
+            providerSelected = readyAdapter?.providerType ?: FreeGpuProviderType.FREE_COMFYUI,
             modelSelected = settingsProvider.preferredImageModelId(),
             jobsEnqueued = pending.size,
             jobsSucceeded = succeeded,
-            jobsFallback = fallbacks,
+            jobsFallback = failures,
             totalEstimatedCostUsd = 0.0
         )
     }
 
     /**
-     * Recovers interrupted DISPATCHED / POLLING jobs after process restart back into QUEUED / FAILED_RETRYABLE.
+     * Recovers interrupted DISPATCHED / POLLING jobs after process restart back into FAILED_RETRYABLE.
      */
     suspend fun recoverStalledJobs(nowMs: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
         val stalled = dao.getAllFreeAiJobsOnce().filter {
@@ -334,9 +674,9 @@ class AutonomousJobManager(
             } else {
                 dao.updateFreeAiJob(
                     job.copy(
-                        status = "FALLBACK_RIG",
-                        modeUsed = "RIG_SILENT",
-                        fallbackReason = "Max retries exceeded after recovery — fell back to Rig Silent",
+                        status = "FAILED",
+                        modeUsed = "FREE_AI_FAILED",
+                        fallbackReason = "Max retries exceeded after recovery",
                         updatedAt = nowMs
                     )
                 )

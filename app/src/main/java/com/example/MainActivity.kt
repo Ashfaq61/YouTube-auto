@@ -63,6 +63,8 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object InsightsTools : Screen("insights_tools", "Insights & Tools", Icons.Default.AutoAwesome)
     object PostingHealth : Screen("posting_health", "Posting Health", Icons.Default.CloudUpload)
     object Clips : Screen("clips", "Clips", Icons.Default.ContentCut)
+    object AiWebOperator : Screen("ai_web_operator", "AI Web Browser", Icons.Default.Language)
+    object CinematicStudio : Screen("cinematic_studio", "Cinematic Studio", Icons.Default.VideoCameraBack)
 }
 
 class MainActivity : ComponentActivity() {
@@ -88,6 +90,8 @@ class MainActivity : ComponentActivity() {
         var insightsTools9CViewModel: InsightsTools9CViewModel? = null
         var postingHealthViewModel: PostingHealthViewModel? = null
         var clipsViewModel: ClipsViewModel? = null
+        var aiWebOperatorViewModel: AiWebOperatorViewModel? = null
+        var cinematicStudioViewModel: CinematicStudioViewModel? = null
 
         val crashFile = File(filesDir, "crash_log.txt")
         val initialCrashLog = try {
@@ -119,6 +123,8 @@ class MainActivity : ComponentActivity() {
             insightsTools9CViewModel = provider[InsightsTools9CViewModel::class.java]
             postingHealthViewModel = provider[PostingHealthViewModel::class.java]
             clipsViewModel = provider[ClipsViewModel::class.java]
+            aiWebOperatorViewModel = provider[AiWebOperatorViewModel::class.java]
+            cinematicStudioViewModel = provider[CinematicStudioViewModel::class.java]
             StartupTracker.markStepResult("MainActivity.ViewModels", true, "All ViewModels ready")
         } catch (t: Throwable) {
             Log.e("MainActivity", "Error during MainActivity init", t)
@@ -200,7 +206,9 @@ class MainActivity : ComponentActivity() {
                         insightsTools9BViewModel != null &&
                         insightsTools9CViewModel != null &&
                         postingHealthViewModel != null &&
-                        clipsViewModel != null -> {
+                        clipsViewModel != null &&
+                        aiWebOperatorViewModel != null &&
+                        cinematicStudioViewModel != null -> {
                         MainAppContent(
                             channelViewModel = channelViewModel,
                             researchViewModel = researchViewModel,
@@ -218,6 +226,8 @@ class MainActivity : ComponentActivity() {
                             insightsTools9CViewModel = insightsTools9CViewModel,
                             postingHealthViewModel = postingHealthViewModel,
                             clipsViewModel = clipsViewModel,
+                            aiWebOperatorViewModel = aiWebOperatorViewModel,
+                            cinematicStudioViewModel = cinematicStudioViewModel,
                             securePrefs = securePrefs,
                             onOpenDebugReport = if (BuildConfig.DEBUG) {
                                 { showDebugStartupReport = true }
@@ -402,6 +412,8 @@ fun MainAppContent(
     insightsTools9CViewModel: InsightsTools9CViewModel,
     postingHealthViewModel: PostingHealthViewModel,
     clipsViewModel: ClipsViewModel,
+    aiWebOperatorViewModel: AiWebOperatorViewModel,
+    cinematicStudioViewModel: CinematicStudioViewModel,
     securePrefs: SecurePrefs,
     onOpenDebugReport: (() -> Unit)? = null
 ) {
@@ -411,6 +423,7 @@ fun MainAppContent(
     val bottomItems = listOf(
         Screen.Dashboard,
         Screen.Pipeline,
+        Screen.AiWebOperator,
         Screen.Channels,
         Screen.Research,
         Screen.Analytics
@@ -452,6 +465,8 @@ fun MainAppContent(
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             listOf(
+                                Screen.CinematicStudio,
+                                Screen.AiWebOperator,
                                 Screen.Clips,
                                 Screen.PostingHealth,
                                 Screen.InsightsTools,
@@ -489,9 +504,17 @@ fun MainAppContent(
                     } else {
                         currentRoute == screen.route
                     }
+                    val navLabel = if (screen == Screen.AiWebOperator) "AI Web Browser" else screen.title
                     NavigationBarItem(
                         icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) },
+                        label = {
+                            Text(
+                                navLabel,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        },
                         selected = isSelected,
                         onClick = {
                             navController.navigate(targetRoute) {
@@ -600,6 +623,15 @@ fun MainAppContent(
                     viewModel = clipsViewModel,
                     onOpenSettings = { navController.navigate(Screen.Settings.route) }
                 )
+            }
+            composable(Screen.AiWebOperator.route) {
+                AiWebOperatorScreen(
+                    viewModel = aiWebOperatorViewModel,
+                    onOpenPostingHealth = { navController.navigate(Screen.PostingHealth.route) }
+                )
+            }
+            composable(Screen.CinematicStudio.route) {
+                CinematicStudioScreen(viewModel = cinematicStudioViewModel)
             }
             composable(Screen.Logs.route) { LogsScreen() }
         }

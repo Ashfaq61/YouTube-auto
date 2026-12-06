@@ -24,6 +24,15 @@ data class QueueEntity(
     val requestedPrivacy: String = "unlisted",
     val rejectionReason: String = "",
     val failureReason: String = "",
-    val renderModeUsed: String = "RIG_SILENT",
-    val fallbackReason: String = ""
+    val renderModeUsed: String = "AI_ILLUSTRATED",
+    val fallbackReason: String = "",
+    val actualImageModelId: String = "",
+    val actualVideoModelId: String = "",
+    val providerName: String = "",
+    val gpuExecutionProvider: String = "",
+    val imageOutputFilenames: String = "",
+    val videoOutputFilenames: String = "",
+    val generationTimestampMs: Long = 0L,
+    val inferenceStatus: String = "",
+    val renderLogs: String = ""
 )

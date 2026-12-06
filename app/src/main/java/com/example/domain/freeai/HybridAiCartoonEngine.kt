@@ -79,6 +79,7 @@ object HybridAiCartoonEngine {
         val secondaryHex = String.format(Locale.US, "#%06X", rig.secondaryColorRgb and 0xFFFFFF)
         val identityToken = "TPCHAR_${rig.characterKey.uppercase(Locale.ROOT)}_${seed % 10000}"
         val outfitDesc = when (rig.outfitStyle.uppercase(Locale.ROOT)) {
+            "HOODIE_DENIM_SNEAKERS" -> "expressive 10-year-old cartoon boy with tousled chestnut hair, rosy cheeks, bright cobalt hoodie ($primaryHex) with warm cream collar stripe, rolled blue denim shorts, and yellow high-top sneakers ($secondaryHex)"
             "FROCK_DUPATTA" -> "bright frock ($primaryHex) with teal scarf ($secondaryHex), ${rig.headgearStyle.lowercase()} hair accessory"
             "FUR_MANE" -> "cartoon lion with warm mane ($primaryHex) and golden trim ($secondaryHex)"
             "FUR_STRIPES" -> "playful cartoon cat ($primaryHex) with ${rig.headgearStyle.lowercase()} collar ($secondaryHex)"
@@ -203,17 +204,17 @@ object HybridAiCartoonEngine {
         val modeUsed: String
         val fallbackReason: String
         if (!freeAiModeEnabled) {
-            modeUsed = "RIG_SILENT"
-            fallbackReason = "Free AI Engine Mode disabled by user"
+            modeUsed = "LEGACY_VECTOR_RIG"
+            fallbackReason = "Explicitly switched to Legacy 2D Vector Rig Mode"
         } else if (onlineFreeGpu != null) {
             modeUsed = "FREE_AI_KEYFRAME"
             fallbackReason = ""
         } else {
-            modeUsed = "RIG_SILENT"
+            modeUsed = "FREE_AI_FAILED"
             val quotaHit = gpuAvailability.firstOrNull { it.quotaExhausted }
             fallbackReason = when {
                 quotaHit != null -> ZeroSpendGuard.formatQuotaExhaustedNotice(quotaHit.provider, quotaHit.retryAfterSeconds)
-                else -> "No free GPU endpoint (HF ZeroGPU / Kaggle / Colab Bridge / ComfyUI) configured or reachable — Zero-Spend $0 guard active"
+                else -> "No free GPU endpoint (ComfyUI / HF ZeroGPU / Kaggle / Colab Bridge) connected — AI generation blocked (legacy fallback disabled)"
             }
         }
 

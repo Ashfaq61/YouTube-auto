@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 ytauto.jks
+.venv-cinematic/
+__pycache__/
+*.pyc
+.pytest_cache/
+

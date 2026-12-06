@@ -532,6 +532,194 @@ object CartoonQualityGate {
         return summarizeReport(checks)
     }
 
+    /**
+     * Strict Visual Quality Gate for AI Illustrated Production (Z-Image-Turbo + Wan 2.2):
+     * - Rejects RIG_SILENT / LEGACY modes or missing provenance metadata
+     * - Verifies downloaded PNG/MP4 binaries exist, have valid magic headers, and unique SHA-256 hashes (no reused cached frames)
+     * - Rejects flat/primitive solid-color or stick-figure placeholders via pixel richness & edge density analysis
+     * - Validates multi-frame / non-static visual progression and -18 LUFS music + SFX
+     */
+    fun evaluateAiIllustratedProduction(
+        script: SilentGagScriptJson,
+        modeUsed: String,
+        inferenceStatus: String,
+        actualImageModelId: String,
+        actualVideoModelId: String,
+        providerName: String,
+        imageFiles: List<File>,
+        videoFiles: List<File>,
+        contactSheetFile: File,
+        audioResult: MixedComedyAudioResult?,
+        mp4File: File? = null,
+        verifyMp4Container: Boolean = false
+    ): QualityGateReport {
+        val checks = mutableListOf<QualityCheckItem>()
+
+        // 1. Provenance & Anti-Fallback Integrity
+        val provenanceOk = !modeUsed.contains("RIG", ignoreCase = true) &&
+            !modeUsed.contains("LEGACY", ignoreCase = true) &&
+            modeUsed != "FREE_AI_FAILED" &&
+            inferenceStatus == "SUCCEEDED" &&
+            actualImageModelId.isNotBlank() &&
+            actualVideoModelId.isNotBlank() &&
+            providerName.isNotBlank() &&
+            providerName != "NONE"
+
+        checks.add(
+            QualityCheckItem(
+                id = "ai_mode_provenance",
+                labelUrdu = "1. AI انجن کی تصدیق (No Legacy Fallback)",
+                passed = provenanceOk,
+                detailUrdu = if (provenanceOk) {
+                    "Mode=$modeUsed • Image=$actualImageModelId • Video=$actualVideoModelId • Provider=$providerName"
+                } else {
+                    "AI پائپ لائن ناکام یا Legacy Mode کا پتہ چلا (mode=$modeUsed, status=$inferenceStatus, provider=$providerName)۔"
+                }
+            )
+        )
+
+        // 2. Fresh Downloaded Assets & Duplicate Hash Prevention
+        val verification = com.example.domain.freeai.AiIllustratedVideoComposer.verifyFreshAiAssets(
+            imageFiles = imageFiles,
+            videoFiles = videoFiles,
+            requireNonPrimitivePixels = true
+        )
+        checks.add(
+            QualityCheckItem(
+                id = "ai_assets_fresh_and_unique",
+                labelUrdu = "2. تازہ ڈاؤنلوڈ شدہ AI فریمز اور ویڈیو کلپس",
+                passed = verification.valid && verification.distinctImageHashes >= 2,
+                detailUrdu = if (verification.valid && verification.distinctImageHashes >= 2) {
+                    "${verification.distinctImageHashes} منفرد AI تصاویر + ${videoFiles.size} Wan 2.2 ویڈیو کلپس تصدیق شدہ۔"
+                } else {
+                    (verification.blockingReasons + if (verification.distinctImageHashes < 2) listOf("کم از کم 2 منفرد AI فریمز درکار ہیں") else emptyList()).joinToString(" | ")
+                }
+            )
+        )
+
+        // 3. Reject Flat / Primitive / Stick-Figure Placeholders
+        val richnessStats = verification.verifiedAssets.mapNotNull { it.pixelRichness }
+        val anyPrimitive = richnessStats.any { it.looksFlatOrPrimitive }
+        val richnessOk = verification.valid && !anyPrimitive
+        checks.add(
+            QualityCheckItem(
+                id = "ai_visual_richness",
+                labelUrdu = "3. پروفیشنل AI آرٹ معیار (Anti-Stick/Flat Check)",
+                passed = richnessOk,
+                detailUrdu = if (richnessOk) {
+                    val avgBuckets = if (richnessStats.isNotEmpty()) richnessStats.map { it.colorBucketCount }.average().toInt() else 0
+                    "رنگوں اور شیڈنگ کی گہرائی تصدیق شدہ (اوسط Color Buckets=$avgBuckets)۔"
+                } else {
+                    richnessStats.firstOrNull { it.looksFlatOrPrimitive }?.reason
+                        ?: verification.blockingReasons.firstOrNull()
+                        ?: "تصاویر سادہ یا خالی پائی گئیں۔"
+                }
+            )
+        )
+
+        // 4. Non-Static Animation Proof
+        val nonStaticOk = verification.distinctImageHashes >= 2 && videoFiles.any { it.exists() && it.length() > 1024L }
+        checks.add(
+            QualityCheckItem(
+                id = "ai_non_static_motion",
+                labelUrdu = "4. متحرک اینیمیشن اور کثیر فریم تبدیلی",
+                passed = nonStaticOk,
+                detailUrdu = if (nonStaticOk) {
+                    "متحرک ویڈیو کلپ + ${verification.distinctImageHashes} مختلف فریمز موجود ہیں۔"
+                } else {
+                    "جامد تصویر یا ویڈیو کلپ غائب ہے (static frame rejected)۔"
+                }
+            )
+        )
+
+        // 5. -18 LUFS Original Comedy Music + Synced SFX
+        if (audioResult != null) {
+            val musicLevelOk = audioResult.musicRmsDbfs in -26.0..-12.0
+            val sfxActiveOk = audioResult.sfxCuesMixedCount > 0 &&
+                audioResult.sfxPeakDbfs > audioResult.musicRmsDbfs + 4.0
+            val audioPassed = audioResult.licenseCheck.allowed &&
+                audioResult.durationMs >= 6000L &&
+                !audioResult.clippingDetected &&
+                musicLevelOk &&
+                sfxActiveOk
+            checks.add(
+                QualityCheckItem(
+                    id = "comedy_audio_mix",
+                    labelUrdu = "5. میوزک (-18 LUFS) + SFX آڈیو مکس",
+                    passed = audioPassed,
+                    detailUrdu = if (audioPassed) {
+                        "میوزک ${"%.1f".format(audioResult.musicRmsDbfs)} dBFS، SFX پیک ${"%.1f".format(audioResult.sfxPeakDbfs)} dBFS (${audioResult.sfxCuesMixedCount} cues)۔"
+                    } else {
+                        "آڈیو مکس مسئلہ: music=${"%.1f".format(audioResult.musicRmsDbfs)}dBFS, sfx=${"%.1f".format(audioResult.sfxPeakDbfs)}dBFS"
+                    }
+                )
+            )
+        }
+
+        // 6. Contact Sheet PNG
+        val sheetOk = contactSheetFile.exists() && contactSheetFile.length() > 1024L
+        checks.add(
+            QualityCheckItem(
+                id = "ai_contact_sheet_png",
+                labelUrdu = "6. AI کانٹیکٹ شیٹ (PNG)",
+                passed = sheetOk,
+                detailUrdu = if (sheetOk) {
+                    "کانٹیکٹ شیٹ تیار: ${contactSheetFile.name} (${contactSheetFile.length() / 1024} KB)"
+                } else {
+                    "AI کانٹیکٹ شیٹ موجود نہیں یا خالی ہے۔"
+                }
+            )
+        )
+
+        // 7. On-device Final MP4 Container + Full-Bleed Resolution
+        if (verifyMp4Container && mp4File != null) {
+            var width = 0
+            var height = 0
+            var durationMs = 0L
+            var hasVideo = false
+            var hasAudio = false
+            var framesDistinct = false
+            if (mp4File.exists() && mp4File.length() > 1024L) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(mp4File.absolutePath)
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+                    hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                    if (durationMs >= 2000L) {
+                        val b1 = retriever.getFrameAtTime(300_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        val b2 = retriever.getFrameAtTime(durationMs * 600L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (b1 != null && b2 != null) {
+                            framesDistinct = !bitmapsRoughlyIdentical(b1, b2)
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { retriever.release() } catch (_: Exception) {}
+                }
+            }
+            val expectedPortrait = script.targetHeight() >= script.targetWidth()
+            val orientationOk = if (expectedPortrait) height > width else width > height
+            val mp4Ok = durationMs >= 5_500L && orientationOk && hasVideo && hasAudio && framesDistinct
+            checks.add(
+                QualityCheckItem(
+                    id = "ai_mp4_container",
+                    labelUrdu = "7. حتمی AI MP4 کنٹینر (H.264 + AAC)",
+                    passed = mp4Ok,
+                    detailUrdu = if (mp4Ok) {
+                        "${width}x${height}، ${durationMs / 1000.0}s، ${mp4File.length() / 1024} KB، حرکت تصدیق شدہ"
+                    } else {
+                        "MP4 ناکام: ${width}x${height}، dur=${durationMs}ms، v=$hasVideo، a=$hasAudio، motion=$framesDistinct"
+                    }
+                )
+            )
+        }
+
+        return summarizeReport(checks)
+    }
+
     private fun bitmapLumaSpread(bmp: Bitmap): Int {
         var minL = 255
         var maxL = 0
