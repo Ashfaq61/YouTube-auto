@@ -32,9 +32,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SeoPackageEntity::class,
         AssistantMessageEntity::class,
         SavedReportEntity::class,
-        SavedMarketplaceToolEntity::class
+        SavedMarketplaceToolEntity::class,
+        AssetLicenseEntity::class,
+        CartoonCharacterEntity::class,
+        AuditLogEntity::class,
+        ClipJobEntity::class,
+        ClipEntity::class,
+        InstinctEntity::class
     ],
-    version = 8,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -416,6 +422,138 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `asset_licenses` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `assetKey` TEXT NOT NULL,
+                        `assetType` TEXT NOT NULL,
+                        `licenseType` TEXT NOT NULL,
+                        `ownerVerified` INTEGER NOT NULL,
+                        `attributionNotes` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cartoon_characters` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `characterKey` TEXT NOT NULL,
+                        `displayNameUrdu` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `primaryColorHex` TEXT NOT NULL,
+                        `secondaryColorHex` TEXT NOT NULL,
+                        `outfitStyle` TEXT NOT NULL,
+                        `headgearStyle` TEXT NOT NULL,
+                        `voicePitch` REAL NOT NULL,
+                        `voiceRate` REAL NOT NULL,
+                        `licenseType` TEXT NOT NULL,
+                        `isBuiltIn` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `audit_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `actor` TEXT NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `targetRef` TEXT NOT NULL,
+                        `policyDecision` TEXT NOT NULL,
+                        `details` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `clip_jobs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `sourceTitle` TEXT NOT NULL,
+                        `sourceFilePath` TEXT NOT NULL,
+                        `clipLengthPreset` TEXT NOT NULL,
+                        `instructions` TEXT NOT NULL,
+                        `rightsConfirmed` INTEGER NOT NULL,
+                        `rightsConfirmedAt` INTEGER NOT NULL,
+                        `remoteUploadRef` TEXT NOT NULL,
+                        `remoteTaskId` TEXT NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `checkpointStep` TEXT NOT NULL,
+                        `progressPercent` INTEGER NOT NULL,
+                        `progressStage` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `maxRetries` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `clips` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `clipJobId` INTEGER NOT NULL,
+                        `remoteTaskId` TEXT NOT NULL,
+                        `remoteClipId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `viralityScore` INTEGER NOT NULL,
+                        `viralityReason` TEXT NOT NULL,
+                        `durationSeconds` REAL NOT NULL,
+                        `downloadUrl` TEXT NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `downloadState` TEXT NOT NULL,
+                        `publishState` TEXT NOT NULL,
+                        `queueJobId` INTEGER NOT NULL,
+                        `youtubeVideoId` TEXT NOT NULL,
+                        `publishRetryCount` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `instincts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `domain` TEXT NOT NULL,
+                        `pattern` TEXT NOT NULL,
+                        `confidence` REAL NOT NULL,
+                        `evidenceCount` INTEGER NOT NULL,
+                        `totalMeasuredViews` INTEGER NOT NULL,
+                        `totalMeasuredWatchHours` REAL NOT NULL,
+                        `avgEngagementPct` REAL NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `evidenceSummary` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -430,9 +568,11 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9,
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
-                    .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance
                 instance

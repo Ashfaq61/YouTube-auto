@@ -4,9 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -335,6 +339,9 @@ private fun PipelineJobDetailScreen(
         if (job.outputFilePath.isNotBlank()) File(job.outputFilePath) else null
     }
     val hasValidFile = videoFile != null && videoFile.exists() && videoFile.length() > 0L
+    val contactSheetFile = remember(job.id) {
+        File(File(context.filesDir, "renders"), "job_${job.id}_contact_sheet.png")
+    }
 
     Scaffold(
         topBar = {
@@ -518,6 +525,28 @@ private fun PipelineJobDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             RenderedMp4Player(file = videoFile)
+                        }
+                    }
+                }
+            }
+
+            // 4x3 PNG Contact Sheet Preview (if Silent Comedy rendered)
+            if (contactSheetFile.exists() && contactSheetFile.length() > 0L) {
+                item {
+                    val sheetBmp = remember(contactSheetFile.absolutePath, contactSheetFile.lastModified()) {
+                        BitmapFactory.decodeFile(contactSheetFile.absolutePath)
+                    }
+                    if (sheetBmp != null) {
+                        Card(modifier = Modifier.fillMaxWidth().testTag("pipeline_contact_sheet_card")) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("کانٹیکٹ شیٹ پری ویو (4x3 Contact Sheet PNG)", style = MaterialTheme.typography.titleSmall)
+                                Image(
+                                    bitmap = sheetBmp.asImageBitmap(),
+                                    contentDescription = "Job Contact Sheet Preview",
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
                         }
                     }
                 }

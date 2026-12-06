@@ -6,23 +6,39 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AgentSkillEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.ExperimentEntity
+import com.example.data.local.InstinctEntity
 import com.example.data.local.SkillProposalEntity
 import com.example.data.local.VideoPostMortemEntity
 import com.example.data.secure.SecurePrefs
 import com.example.domain.experiments.ExperimentLab
+import com.example.domain.instinct.InstinctMemoryEngine
 import com.example.domain.skills.SkillEngine
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class Phase7AViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getDatabase(application).appDao()
     private val securePrefs = SecurePrefs(application)
     private val skillEngine = SkillEngine(application, dao)
     private val experimentLab = ExperimentLab(dao)
+    private val instinctEngine = InstinctMemoryEngine(dao)
+
+    private val _activeChannelId = MutableStateFlow(securePrefs.activeChannelId)
+
+    val instincts: StateFlow<List<InstinctEntity>> = _activeChannelId
+        .flatMapLatest { chId -> dao.getInstinctsForChannel(chId) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     val skills: StateFlow<List<AgentSkillEntity>> = dao.getAllSkills().stateIn(
         scope = viewModelScope,
@@ -56,8 +72,26 @@ class Phase7AViewModel(application: Application) : AndroidViewModel(application)
             try {
                 if (securePrefs.isFeatureEnabled("feature_skill_engine", true)) {
                     skillEngine.seedStarterSkillsIfEmpty()
+                    skillEngine.seedPartDSkillsIfMissing()
                 }
             } catch (_: Exception) {}
+        }
+    }
+
+    fun rebuildInstinctsFromMeasuredStats() {
+        viewModelScope.launch {
+            try {
+                val chId = securePrefs.activeChannelId
+                _activeChannelId.value = chId
+                val built = instinctEngine.rebuildInstinctsFromMeasuredStats(chId)
+                _statusMessage.value = if (built.isEmpty()) {
+                    "No data: ابھی چینل #$chId کے لیے ماپے گئے views/watch time والے ویڈیو اسٹیٹس موجود نہیں۔"
+                } else {
+                    "صرف ماپے گئے نتائج سے ${built.size} Instincts اپڈیٹ ہو گئے۔"
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Instincts اپڈیٹ ناکام: ${e.localizedMessage}"
+            }
         }
     }
 

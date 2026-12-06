@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.secure.*
+import com.example.domain.clips.SupoClipConfig
+import com.example.domain.clips.SupoClipRestClient
+import com.example.domain.clips.SupoClipResult
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +62,13 @@ fun SettingsScreen(
     var newKeyValue by remember { mutableStateOf("") }
     var newCustomBaseUrl by remember { mutableStateOf("https://api.openai.com/v1") }
     var newCustomModel by remember { mutableStateOf("gpt-4o-mini") }
+
+    // SupoClip Self-Hosted REST Server (Part C)
+    var supoclipServerUrl by remember { mutableStateOf(securePrefs.supoclipServerUrl) }
+    var supoclipApiKey by remember { mutableStateOf(securePrefs.supoclipApiKey) }
+    var revealSupoclipKey by remember { mutableStateOf(false) }
+    var isTestingSupoclip by remember { mutableStateOf(false) }
+    var supoclipTestResult by remember { mutableStateOf<String?>(null) }
 
     // Apply FLAG_SECURE when SettingsScreen is open and flagSecureEnabled is true
     DisposableEffect(flagSecureEnabled) {
@@ -345,6 +355,85 @@ fun SettingsScreen(
                             Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("API Status Dashboard & Diagnostics کھولیں")
+                        }
+                    }
+                }
+            }
+
+            // 3B. SupoClip Self-Hosted REST Server (Part C)
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("SupoClip Clip Engine (Self-Hosted REST API)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "نوٹ: صرف ذاتی چینلز کے لیے (Noncommercial / Own Channels Only)۔ AssemblyAI اور LLM کلیدیں آپ کے SupoClip سرور پر رہتی ہیں۔",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = supoclipServerUrl,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").replace("\r", "").trim()
+                                supoclipServerUrl = clean
+                                securePrefs.supoclipServerUrl = clean
+                            },
+                            label = { Text("SupoClip Server URL") },
+                            placeholder = { Text("https://supoclip.yourdomain.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = if (revealSupoclipKey) supoclipApiKey else SecurePrefs.maskKey(supoclipApiKey),
+                            onValueChange = { input ->
+                                if (revealSupoclipKey || supoclipApiKey.isEmpty()) {
+                                    val clean = input.replace("\n", "").replace("\r", "").trim()
+                                    supoclipApiKey = clean
+                                    securePrefs.supoclipApiKey = clean
+                                }
+                            },
+                            label = { Text("SupoClip API Key (sk_...)") },
+                            placeholder = { Text("sk_...") },
+                            readOnly = !revealSupoclipKey && supoclipApiKey.isNotEmpty(),
+                            trailingIcon = {
+                                IconButton(onClick = { revealSupoclipKey = !revealSupoclipKey }) {
+                                    Icon(
+                                        if (revealSupoclipKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Reveal SupoClip Key"
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isTestingSupoclip = true
+                                    val client = SupoClipRestClient(redactor = { securePrefs.redactSecrets(it) })
+                                    val res = client.checkConnection(SupoClipConfig(supoclipServerUrl, supoclipApiKey))
+                                    supoclipTestResult = when (res) {
+                                        is SupoClipResult.Success -> "متصل (OK): سرور پر ${res.data} tasks ملے"
+                                        is SupoClipResult.Blocked -> res.reasonUrdu
+                                        is SupoClipResult.Error -> "ناکام: ${res.message}"
+                                    }
+                                    isTestingSupoclip = false
+                                }
+                            },
+                            enabled = !isTestingSupoclip,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isTestingSupoclip) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text("Test SupoClip Connection (GET /tasks/)")
+                        }
+                        supoclipTestResult?.let { msg ->
+                            Text(
+                                msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (msg.startsWith("متصل")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }

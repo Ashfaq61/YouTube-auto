@@ -304,5 +304,93 @@ interface AppDao {
 
     @Delete
     suspend fun deleteSavedMarketplaceTool(tool: SavedMarketplaceToolEntity)
+
+    // Part B: Asset Licenses, Cartoon Character Library, Append-Only Audit Log
+    @Query("SELECT * FROM asset_licenses WHERE channelId = :channelId OR channelId = 0 ORDER BY recordedAt DESC")
+    fun getAssetLicenses(channelId: Long): Flow<List<AssetLicenseEntity>>
+
+    @Query("SELECT * FROM asset_licenses WHERE assetKey = :assetKey LIMIT 1")
+    suspend fun getAssetLicenseByKey(assetKey: String): AssetLicenseEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAssetLicense(license: AssetLicenseEntity): Long
+
+    @Query("SELECT * FROM cartoon_characters WHERE channelId = :channelId OR channelId = 0 ORDER BY isBuiltIn DESC, id ASC")
+    fun getCartoonCharacters(channelId: Long): Flow<List<CartoonCharacterEntity>>
+
+    @Query("SELECT * FROM cartoon_characters WHERE channelId = :channelId OR channelId = 0 ORDER BY isBuiltIn DESC, id ASC")
+    suspend fun getCartoonCharactersOnce(channelId: Long): List<CartoonCharacterEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCartoonCharacter(character: CartoonCharacterEntity): Long
+
+    @Query("SELECT * FROM audit_logs ORDER BY createdAt DESC LIMIT 300")
+    fun getAuditLogs(): Flow<List<AuditLogEntity>>
+
+    @Query("SELECT * FROM audit_logs WHERE channelId = :channelId ORDER BY createdAt DESC LIMIT 200")
+    suspend fun getAuditLogsForChannelOnce(channelId: Long): List<AuditLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun appendAuditLog(entry: AuditLogEntity): Long
+
+    // Part C: SupoClip clip_jobs and clips
+    @Query("SELECT * FROM clip_jobs ORDER BY updatedAt DESC")
+    fun getAllClipJobs(): Flow<List<ClipJobEntity>>
+
+    @Query("SELECT * FROM clip_jobs WHERE channelId = :channelId ORDER BY updatedAt DESC")
+    fun getClipJobsForChannel(channelId: Long): Flow<List<ClipJobEntity>>
+
+    @Query("SELECT * FROM clip_jobs WHERE state IN ('QUEUED', 'UPLOADING_SOURCE', 'TASK_CREATED', 'PROCESSING') ORDER BY updatedAt ASC")
+    suspend fun getResumableClipJobsOnce(): List<ClipJobEntity>
+
+    @Query("SELECT * FROM clip_jobs WHERE id = :id LIMIT 1")
+    suspend fun getClipJobById(id: Long): ClipJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClipJob(job: ClipJobEntity): Long
+
+    @Update
+    suspend fun updateClipJob(job: ClipJobEntity)
+
+    @Query("SELECT * FROM clips ORDER BY viralityScore DESC, updatedAt DESC")
+    fun getAllClips(): Flow<List<ClipEntity>>
+
+    @Query("SELECT * FROM clips WHERE channelId = :channelId ORDER BY viralityScore DESC, updatedAt DESC")
+    fun getClipsForChannel(channelId: Long): Flow<List<ClipEntity>>
+
+    @Query("SELECT * FROM clips WHERE clipJobId = :clipJobId ORDER BY viralityScore DESC")
+    suspend fun getClipsForJobOnce(clipJobId: Long): List<ClipEntity>
+
+    @Query("SELECT * FROM clips WHERE remoteTaskId = :remoteTaskId AND remoteClipId = :remoteClipId LIMIT 1")
+    suspend fun getClipByRemoteId(remoteTaskId: String, remoteClipId: String): ClipEntity?
+
+    @Query("SELECT * FROM clips WHERE id = :id LIMIT 1")
+    suspend fun getClipById(id: Long): ClipEntity?
+
+    @Query("SELECT * FROM clips WHERE publishState IN ('APPROVED', 'FAILED_RETRY_QUEUED') ORDER BY updatedAt ASC")
+    suspend fun getClipsPendingPublishOnce(): List<ClipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClip(clip: ClipEntity): Long
+
+    @Update
+    suspend fun updateClip(clip: ClipEntity)
+
+    // Part D: Instinct Memory & Synchronous BrainMemory Access
+    @Query("SELECT * FROM brain_memory WHERE channelId = :channelId ORDER BY timestamp DESC")
+    suspend fun getMemoriesForChannelOnce(channelId: Long): List<BrainMemoryEntity>
+
+    @Query("SELECT * FROM instincts WHERE channelId = :channelId ORDER BY confidence DESC, totalMeasuredViews DESC")
+    fun getInstinctsForChannel(channelId: Long): Flow<List<InstinctEntity>>
+
+    @Query("SELECT * FROM instincts WHERE channelId = :channelId ORDER BY confidence DESC, totalMeasuredViews DESC")
+    suspend fun getInstinctsForChannelOnce(channelId: Long): List<InstinctEntity>
+
+    @Query("DELETE FROM instincts WHERE channelId = :channelId")
+    suspend fun clearInstinctsForChannel(channelId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInstincts(instincts: List<InstinctEntity>)
 }
+
 

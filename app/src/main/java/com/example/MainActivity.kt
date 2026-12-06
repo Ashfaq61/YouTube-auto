@@ -62,6 +62,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Comments : Screen("comments", "Comments", Icons.Default.Forum)
     object InsightsTools : Screen("insights_tools", "Insights & Tools", Icons.Default.AutoAwesome)
     object PostingHealth : Screen("posting_health", "Posting Health", Icons.Default.CloudUpload)
+    object Clips : Screen("clips", "Clips", Icons.Default.ContentCut)
 }
 
 class MainActivity : ComponentActivity() {
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
         var insightsTools9BViewModel: InsightsTools9BViewModel? = null
         var insightsTools9CViewModel: InsightsTools9CViewModel? = null
         var postingHealthViewModel: PostingHealthViewModel? = null
+        var clipsViewModel: ClipsViewModel? = null
 
         val crashFile = File(filesDir, "crash_log.txt")
         val initialCrashLog = try {
@@ -116,6 +118,7 @@ class MainActivity : ComponentActivity() {
             insightsTools9BViewModel = provider[InsightsTools9BViewModel::class.java]
             insightsTools9CViewModel = provider[InsightsTools9CViewModel::class.java]
             postingHealthViewModel = provider[PostingHealthViewModel::class.java]
+            clipsViewModel = provider[ClipsViewModel::class.java]
             StartupTracker.markStepResult("MainActivity.ViewModels", true, "All ViewModels ready")
         } catch (t: Throwable) {
             Log.e("MainActivity", "Error during MainActivity init", t)
@@ -196,7 +199,8 @@ class MainActivity : ComponentActivity() {
                         insightsToolsViewModel != null &&
                         insightsTools9BViewModel != null &&
                         insightsTools9CViewModel != null &&
-                        postingHealthViewModel != null -> {
+                        postingHealthViewModel != null &&
+                        clipsViewModel != null -> {
                         MainAppContent(
                             channelViewModel = channelViewModel,
                             researchViewModel = researchViewModel,
@@ -213,6 +217,7 @@ class MainActivity : ComponentActivity() {
                             insightsTools9BViewModel = insightsTools9BViewModel,
                             insightsTools9CViewModel = insightsTools9CViewModel,
                             postingHealthViewModel = postingHealthViewModel,
+                            clipsViewModel = clipsViewModel,
                             securePrefs = securePrefs,
                             onOpenDebugReport = if (BuildConfig.DEBUG) {
                                 { showDebugStartupReport = true }
@@ -396,6 +401,7 @@ fun MainAppContent(
     insightsTools9BViewModel: InsightsTools9BViewModel,
     insightsTools9CViewModel: InsightsTools9CViewModel,
     postingHealthViewModel: PostingHealthViewModel,
+    clipsViewModel: ClipsViewModel,
     securePrefs: SecurePrefs,
     onOpenDebugReport: (() -> Unit)? = null
 ) {
@@ -446,6 +452,7 @@ fun MainAppContent(
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             listOf(
+                                Screen.Clips,
                                 Screen.PostingHealth,
                                 Screen.InsightsTools,
                                 Screen.Comments,
@@ -586,6 +593,12 @@ fun MainAppContent(
                         pipelineViewModel.selectJob(jobId)
                         navController.navigate(Screen.Pipeline.buildRoute("ALL"))
                     }
+                )
+            }
+            composable(Screen.Clips.route) {
+                ClipsScreen(
+                    viewModel = clipsViewModel,
+                    onOpenSettings = { navController.navigate(Screen.Settings.route) }
                 )
             }
             composable(Screen.Logs.route) { LogsScreen() }

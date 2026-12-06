@@ -3,28 +3,48 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AppDatabase
+import com.example.data.local.ChannelEntity
+import com.example.data.local.QueueEntity
+import com.example.data.network.CouncilService
 import com.example.data.network.QuotaManager
-import com.example.data.network.VideoItem
 import com.example.data.repository.ResearchRepository
 import com.example.data.repository.YouTubeApiException
 import com.example.data.secure.ApiKeyEntry
 import com.example.data.secure.ApiProvider
 import com.example.data.secure.SecurePrefs
+import com.example.domain.cartoon.SilentGagEngine
+import com.example.domain.cartoon.UrduStoryEngine
+import com.example.domain.pipeline.PipelineRunner
+import com.example.domain.research.ViralOutlierInsight
+import com.example.domain.research.ViralResearchAgent
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
 
 class ResearchViewModel(application: Application) : AndroidViewModel(application) {
+    private val dao = AppDatabase.getDatabase(application).appDao()
     private val quotaManager = QuotaManager(application)
     private val securePrefs = SecurePrefs(application)
     private val repository = ResearchRepository(quotaManager)
+    private val councilService = CouncilService(application)
+    private val viralAgent = ViralResearchAgent(dao, repository, councilService)
+    private val pipelineRunner = PipelineRunner(application, dao, securePrefs, quotaManager)
 
-    private val _outliers = MutableStateFlow<List<Pair<VideoItem, Double>>>(emptyList())
-    val outliers: StateFlow<List<Pair<VideoItem, Double>>> = _outliers.asStateFlow()
+    val channels: StateFlow<List<ChannelEntity>> = dao.getAllChannels().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val _outliers = MutableStateFlow<List<ViralOutlierInsight>>(emptyList())
+    val outliers: StateFlow<List<ViralOutlierInsight>> = _outliers.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -32,19 +52,23 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
     val usedQuota: Int
         get() = quotaManager.getUsedUnits()
 
-    fun searchTrends(query: String) {
+    fun searchTrends(query: String, channelId: Long = 0L) {
         viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
+            _actionMessage.value = null
             try {
                 val usableKeys = securePrefs.getKeysForProvider(ApiProvider.YOUTUBE.id)
                     .filter { it.isUsable() }
 
                 if (usableKeys.isEmpty()) {
-                    _errorMessage.value = "یوٹیوب API کلید موجود نہیں یا غیر فعال ہے۔ Settings میں درست کلید درج کریں۔"
+                    _errorMessage.value = "Not connected: یوٹیوب Data API کلید موجود نہیں یا غیر فعال ہے۔ Settings میں درست کلید درج کریں۔"
                     _isLoading.value = false
                     return@launch
                 }
@@ -53,7 +77,11 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
                 for (attempt in usableKeys.indices) {
                     val keyEntry = securePrefs.getNextActiveKey(ApiProvider.YOUTUBE.id) ?: break
                     try {
-                        val results = repository.fetchOutliers(query, keyEntry.key)
+                        val results = viralAgent.discoverViralCartoonOpportunities(
+                            channelId = channelId,
+                            query = query,
+                            youtubeApiKey = keyEntry.key
+                        )
                         securePrefs.reportKeyResult(ApiProvider.YOUTUBE.id, keyEntry.id, ApiKeyEntry.STATUS_OK)
                         _outliers.value = results
                         lastError = null
@@ -105,6 +133,64 @@ class ResearchViewModel(application: Application) : AndroidViewModel(application
             } catch (e: Exception) {
                 val safeMsg = securePrefs.redactSecrets(e.localizedMessage ?: "Unknown error")
                 _errorMessage.value = "ریسرچ میں خرابی واقع ہوئی:\n$safeMsg"
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+
+    fun sendOutlierToProductionQueue(channelId: Long, insight: ViralOutlierInsight, videoType: String = "Short") {
+        viewModelScope.launch {
+            _isLoading.value = true
+            val targetChannelId = if (channelId > 0L) channelId else channels.value.firstOrNull()?.id ?: 1L
+            val silentMode = securePrefs.isSilentComedyEnabledForChannel(targetChannelId)
+            _actionMessage.value = if (silentMode) {
+                "وائرل آئیڈیا سے اصل Silent 2D Comedy Gag Script تیار ہو رہا ہے..."
+            } else {
+                "وائرل آئیڈیا سے RTL اردو Story JSON تیار ہو رہا ہے..."
+            }
+            try {
+                if (silentMode) {
+                    val gagRes = viralAgent.convertInsightToSilentGagScript(targetChannelId, insight, videoType)
+                    if (gagRes.isSuccess) {
+                        val gScript = gagRes.getOrThrow()
+                        val jobId = dao.insertQueueReturnId(
+                            QueueEntity(
+                                channelId = targetChannelId,
+                                videoType = videoType,
+                                title = gScript.titleMetadata,
+                                script = SilentGagEngine.toJsonString(gScript),
+                                status = "PLANNED",
+                                errorMessage = "Silent Comedy وائرل ریسرچ سے شامل: ${insight.title.take(40)}"
+                            )
+                        )
+                        pipelineRunner.ensureStepsExist(dao.getQueueJobById(jobId)!!)
+                        _actionMessage.value = "✅ نیا سائلنٹ کامیڈی اسکرپٹ '${gScript.titleMetadata}' (${gScript.gags.size} گگز، Voice/Subtitles OFF) قطار میں شامل ہو گیا (Job #$jobId)۔"
+                    } else {
+                        _actionMessage.value = "AI کونسل کلید دستیاب نہیں: ${gagRes.exceptionOrNull()?.localizedMessage}"
+                    }
+                } else {
+                    val aiStoryRes = viralAgent.convertInsightToStoryJson(targetChannelId, insight, videoType)
+                    if (aiStoryRes.isSuccess) {
+                        val story = aiStoryRes.getOrThrow()
+                        val jobId = dao.insertQueueReturnId(
+                            QueueEntity(
+                                channelId = targetChannelId,
+                                videoType = videoType,
+                                title = story.title,
+                                script = UrduStoryEngine.toJsonString(story),
+                                status = "PLANNED",
+                                errorMessage = "وائرل ریسرچ سے شامل: ${insight.title.take(40)}"
+                            )
+                        )
+                        pipelineRunner.ensureStepsExist(dao.getQueueJobById(jobId)!!)
+                        _actionMessage.value = "✅ نئی کہانی '${story.title}' (${story.scenes.size} سینز) پائپ لائن قطار میں شامل ہو گئی (Job #$jobId)۔"
+                    } else {
+                        _actionMessage.value = "AI کونسل کلید دستیاب نہیں: ${aiStoryRes.exceptionOrNull()?.localizedMessage}"
+                    }
+                }
+            } catch (e: Exception) {
+                _actionMessage.value = "قطار میں شامل کرنے میں خرابی: ${securePrefs.redactSecrets(e.localizedMessage ?: "Error")}"
             } finally {
                 _isLoading.value = false
             }

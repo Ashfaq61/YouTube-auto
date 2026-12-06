@@ -17,11 +17,46 @@ data class FeatureTruthItem(
 object FeatureTruthAudit {
     fun getAllFeatures(): List<FeatureTruthItem> = listOf(
         FeatureTruthItem(
-            featureName = "12-Step Video Job Pipeline & MP4 Renderer",
+            featureName = "Silent 2D Comedy Mode (Visual Gags, -18 LUFS Music + SFX, 1080p) (Add-On)",
             status = FeatureTruthStatus.REAL,
-            filePaths = "domain/pipeline/PipelineRunner.kt, data/worker/ProductionWorker.kt, data/local/PipelineStepEntity.kt",
-            whatWorksUrdu = "تمام 12 مراحل (IDEA سے LIVE تک) Room میں ریکارڈ ہوتے ہیں، MediaCodec + MediaMuxer سے H.264 ویڈیو اور AAC آڈیو MP4 فائل بنتی ہے، اور MediaMetadataRetriever/MediaExtractor سے FILE_CHECK ہوتا ہے۔",
-            whatIsMissingUrdu = "2D کارٹون رینڈرنگ فی الحال پروسیجرل Canvas سینز اور سنسائزڈ آڈیو/TTS استعمال کرتی ہے؛ بیرونی کردار رگس (Lottie/Rive) ابھی منسلک نہیں۔"
+            filePaths = "domain/cartoon/SilentGagEngine.kt, domain/cartoon/SilentComedyAudioEngine.kt, domain/cartoon/SilentComedyRasterizer.kt, domain/cartoon/RigAnimator.kt, domain/cartoon/CartoonRenderer.kt, domain/cartoon/CartoonQualityGate.kt, NOTICE.md",
+            whatWorksUrdu = "تمام چینلز کے لیے بطورِ ڈیفالٹ فعال: Urdu TTS/Lip-Sync/Subtitles بند، اصل SilentGagScriptJson (Setup/BuildUp/Twist/Reaction، 6-15s گگز، Shorts 4-6 / Long 15-25، صفر متنی جملے)، 9 تاثرات کے ساتھ بگ ہیڈ کامیڈی رگز، پروسیجرل -18 LUFS میوزک + SFX بغیر کلپنگ، لائسنس گارڈ (NOTICE.md + Room)، 1080x1920/1920x1080 MP4، 4x3 PNG کانٹیکٹ شیٹ اور Quality Gate شامل ہیں۔",
+            whatIsMissingUrdu = "کچھ نہیں؛ پوسٹنگ اب بھی منظوری (Approval Queue) کی پابند ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Real 2D Cartoon Engine (Sprites, Rig Animation, Lip-Sync & Subtitles) (Part B)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/cartoon/CharacterSpriteLibrary.kt, domain/cartoon/UrduStoryEngine.kt, domain/cartoon/RigAnimator.kt, domain/cartoon/UrduVoiceLipSyncEngine.kt, domain/cartoon/UrduSubtitleRenderer.kt, domain/cartoon/CartoonRenderer.kt, domain/cartoon/CartoonQualityGate.kt",
+            whatWorksUrdu = "RTL اردو کہانی JSON، 6 پروسیجرل 10-لیئر کردار رگس (walk/talk/jump/blink/gesture)، ur-PK Android TTS + فارمنٹ WAV لب سنک (RMS ویزیمز)، Noto Nastaliq Urdu جلے ہوئے RTL سب ٹائٹلز، آن ڈیوائس H.264/AAC MP4 رینڈر اور لازمی CartoonQualityGate + لائسنس ریکارڈ شامل ہیں۔",
+            whatIsMissingUrdu = "اگر ڈیوائس پر آف لائن ur-PK TTS وائس پیک انسٹال نہ ہو تو پروسیجرل فارمنٹ آڈیو فالبیک استعمال ہوتا ہے (واضح نوٹس کے ساتھ)۔"
+        ),
+        FeatureTruthItem(
+            featureName = "12-Step Video Job Pipeline & Quality Gate",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/pipeline/PipelineRunner.kt, data/worker/ProductionWorker.kt, data/local/PipelineStepEntity.kt, data/local/PartBEntities.kt",
+            whatWorksUrdu = "تمام 12 مراحل (IDEA سے LIVE تک) Room میں ریکارڈ ہوتے ہیں، AssetLicenseEntity اور append-only AuditLogEntity محفوظ ہوتے ہیں، CartoonQualityGate آڈیو/لب سنک/سب ٹائٹل/فریم چیک کرتا ہے اور صرف پاس ہونے پر اپلوڈ/آرٹ کی اجازت دیتا ہے۔",
+            whatIsMissingUrdu = "کچھ نہیں۔"
+        ),
+        FeatureTruthItem(
+            featureName = "Viral Research Agent & Novelty Filter (Part B)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/research/ViralResearchAgent.kt, ui/viewmodel/ResearchViewModel.kt, ui/screens/ResearchScreen.kt",
+            whatWorksUrdu = "YouTube Data API v3 سے اصل ویڈیوز، فی گھنٹہ ویوز کی رفتار، انگیجمنٹ ریٹ، VarietyEngine ناولٹی چیک اور ون-ٹیپ Short/Long اردو کارٹون جاب تخلیق کام کرتے ہیں۔",
+            whatIsMissingUrdu = "YouTube Data API Key درکار ہے۔"
+        ),
+        FeatureTruthItem(
+            featureName = "SupoClip Clip Engine via REST API (Part C)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = "domain/clips/SupoClipRestClient.kt, domain/clips/ClipEngineOrchestrator.kt, data/worker/ClipEngineWorker.kt, data/local/PartCEntities.kt, ui/screens/ClipsScreen.kt",
+            whatWorksUrdu = "Self-hosted SupoClip FastAPI REST اینڈپوائنٹس (POST /upload, POST /tasks/, GET /tasks/{id}, GET /tasks/{id}/progress, GET /tasks/{id}/clips, POST /tasks/{id}/resume, MP4 ڈاؤن لوڈ)، حقوق کی تصدیق کا چیک باکس، Room checkpoints، WorkManager ریزیوم اور Part A اپلوڈر کے ذریعے منظوری کے بعد یوٹیوب پبلشنگ شامل ہے۔",
+            whatIsMissingUrdu = "Settings میں اپنا self-hosted SupoClip Server URL اور API Key درج کرنا ضروری ہے (نہ ہونے پر واضح BLOCKED اسٹیٹ نظر آتی ہے)۔"
+        ),
+        FeatureTruthItem(
+            featureName = "ECC Checklists, Measured Instinct Memory & Security Guard (Part D)",
+            status = FeatureTruthStatus.REAL,
+            filePaths = ".agents/skills/*, NOTICE.md, .github/workflows/build.yml, data/local/PartDEntities.kt, domain/instinct/InstinctMemoryEngine.kt",
+            whatWorksUrdu = "TDD و Security-Review چیک لسٹس، صرف ماپے گئے views اور watch time سے Title/Caption/Niche Instinct Memory (Room v11 instincts ٹیبل)، ان ٹرسٹڈ میموری/ویب ٹیکسٹ سینڈ باکس (ActionPolicyGuard + UntrustedContextSanitizer)، اور GitHub Actions میں ecc-agentshield@1.6.0 رپورٹ اسٹیپ شامل ہے۔",
+            whatIsMissingUrdu = "کچھ نہیں؛ Instinct اسکورنگ صرف حقیقی synced ویڈیو اسٹیٹس ہونے پر بنتی ہے۔"
         ),
         FeatureTruthItem(
             featureName = "YouTube Resumable Upload & Processing Poll",

@@ -237,6 +237,57 @@ class SecurePrefs(context: Context) {
             try { sharedPreferences.edit().putBoolean("auto_post_approved_templates", value).apply() } catch (_: Exception) {}
         }
 
+    var supoclipServerUrl: String
+        get() = try {
+            sharedPreferences.getString("supoclip_server_url", "")?.trim()?.trimEnd('/').orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        set(value) {
+            try {
+                sharedPreferences.edit().putString("supoclip_server_url", value.trim().trimEnd('/')).apply()
+            } catch (_: Exception) {}
+        }
+
+    var supoclipApiKey: String
+        get() = try {
+            sharedPreferences.getString("supoclip_api_key", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        set(value) {
+            try {
+                sharedPreferences.edit().putString("supoclip_api_key", value.trim()).apply()
+            } catch (_: Exception) {}
+        }
+
+    fun isSupoClipConfigured(): Boolean = supoclipServerUrl.isNotBlank() && supoclipApiKey.isNotBlank()
+
+    var silentComedyDefaultEnabled: Boolean
+        get() = try { sharedPreferences.getBoolean("silent_comedy_default_enabled", true) } catch (_: Exception) { true }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("silent_comedy_default_enabled", value).apply() } catch (_: Exception) {}
+        }
+
+    fun isSilentComedyEnabledForChannel(channelId: Long): Boolean {
+        return try {
+            val key = "silent_comedy_channel_$channelId"
+            if (sharedPreferences.contains(key)) {
+                sharedPreferences.getBoolean(key, true)
+            } else {
+                silentComedyDefaultEnabled
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun setSilentComedyEnabledForChannel(channelId: Long, enabled: Boolean) {
+        try {
+            sharedPreferences.edit().putBoolean("silent_comedy_channel_$channelId", enabled).apply()
+        } catch (_: Exception) {}
+    }
+
     fun setChannelOAuthToken(channelId: Long, token: String, expiryMillis: Long = 0L, scopes: String = "") {
         try {
             val clean = token.trim()
@@ -577,7 +628,11 @@ class SecurePrefs(context: Context) {
                 }
             }
             sharedPreferences.all.forEach { (k, v) ->
-                if ((k.startsWith("oauth_token_") || k.startsWith("oauth_refresh_token_") || k == "telegram_bot_token") && v is String && v.length > 6) {
+                if ((k.startsWith("oauth_token_") ||
+                        k.startsWith("oauth_refresh_token_") ||
+                        k == "telegram_bot_token" ||
+                        k == "supoclip_api_key") && v is String && v.length > 6
+                ) {
                     result = result.replace(v, "••••REDACTED")
                 }
             }
@@ -601,7 +656,7 @@ class SecurePrefs(context: Context) {
                 .replace(Regex("AIza[0-9A-Za-z_-]{16,}"), "AIza••••REDACTED")
                 .replace(Regex("ya29\\.[0-9A-Za-z._-]{12,}"), "ya29.••••REDACTED")
                 .replace(Regex("1//[0-9A-Za-z._-]{12,}"), "1//••••REDACTED")
-                .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
+                .replace(Regex("sk[-_][0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")
                 .replace(Regex("gsk_[0-9A-Za-z_-]{16,}"), "gsk_••••REDACTED")
                 .replace(Regex("hf_[0-9A-Za-z]{16,}"), "hf_••••REDACTED")
                 .replace(Regex("Bearer\\s+[0-9A-Za-z._-]{12,}"), "Bearer ••••REDACTED")

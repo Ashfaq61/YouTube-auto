@@ -45,6 +45,25 @@ jobs:
     - name: Build Debug APK
       run: ./gradlew assembleDebug
 
+    - name: Set up Node.js 20
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Run AgentShield Security Scan (Report-Only)
+      continue-on-error: true
+      run: |
+        npx --yes ecc-agentshield@1.6.0 scan --path .agents --format markdown > agentshield-report.md || true
+        cat agentshield-report.md || true
+
+    - name: Upload AgentShield Report
+      if: always()
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: agentshield-report
+        path: agentshield-report.md
+
     - name: Upload APK Artifact
       uses: actions/upload-artifact@v4
       with:

@@ -248,12 +248,45 @@ fun ChannelsScreen(viewModel: ChannelViewModel) {
                             }
                         )
 
-                        // Scopes
+                        // Scopes & Silent 2D Comedy default mode toggle
                         Text(
                             "مطلوبہ Scopes: youtube.upload (ویڈیو پوسٹنگ), youtube.readonly (پبلک ڈیٹا)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        val silentEnabled = remember(channel.id, refreshAuthTick) {
+                            securePrefs.isSilentComedyEnabledForChannel(channel.id)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = silentEnabled,
+                                onClick = {
+                                    securePrefs.setSilentComedyEnabledForChannel(channel.id, !silentEnabled)
+                                    refreshAuthTick++
+                                    authStatusMessage = if (!silentEnabled) {
+                                        "${channel.name}: Silent 2D Comedy Mode فعال (Voice/Subtitles بند)۔"
+                                    } else {
+                                        "${channel.name}: Legacy Urdu TTS Mode منتخب۔"
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (silentEnabled) Icons.Default.VolumeOff else Icons.Default.RecordVoiceOver,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(if (silentEnabled) "Silent 2D Comedy (Default ON)" else "Legacy Urdu TTS Mode")
+                                },
+                                modifier = Modifier.testTag("toggle_silent_comedy_${channel.id}")
+                            )
+                        }
 
                         Divider(modifier = Modifier.padding(vertical = 4.dp))
 

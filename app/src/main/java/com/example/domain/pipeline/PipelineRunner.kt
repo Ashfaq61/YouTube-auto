@@ -20,6 +20,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.ToonPilotApp
 import com.example.data.local.AppDao
+import com.example.data.local.AssetLicenseEntity
+import com.example.data.local.AuditLogEntity
 import com.example.data.local.ComplianceAuditEntity
 import com.example.data.local.LogEntity
 import com.example.data.local.PipelineStepEntity
@@ -31,7 +33,20 @@ import com.example.data.repository.VarietyEngine
 import com.example.data.scheduler.UploadManager
 import com.example.data.secure.ApiProvider
 import com.example.data.secure.SecurePrefs
+import com.example.domain.cartoon.CartoonQualityGate
+import com.example.domain.cartoon.CartoonRenderResult
+import com.example.domain.cartoon.CartoonRenderer
+import com.example.domain.cartoon.CharacterSpriteLibrary
+import com.example.domain.cartoon.ComedyAudioMixer
+import com.example.domain.cartoon.MusicLicenseGuard
+import com.example.domain.cartoon.SilentComedyRenderResult
+import com.example.domain.cartoon.SilentGagEngine
+import com.example.domain.cartoon.SilentGagScriptJson
+import com.example.domain.cartoon.UrduStoryEngine
+import com.example.domain.cartoon.UrduStoryJson
 import com.example.domain.diagnostics.PreflightEngine
+import com.example.domain.instinct.ActionPolicyGuard
+import com.example.domain.instinct.InstinctMemoryEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -98,6 +113,7 @@ class PipelineRunner(
     private val councilService = CouncilService(context)
     private val uploadManager = UploadManager(context, quotaManager, securePrefs)
     private val channelAuthManager = com.example.domain.auth.ChannelAuthManager(context, dao, securePrefs)
+    private val cartoonRenderer = CartoonRenderer(context)
 
     companion object {
         private const val NOTIFICATION_ID = 8042
@@ -167,9 +183,33 @@ class PipelineRunner(
 
         val targetDir = File(context.filesDir, "renders").apply { mkdirs() }
         val pcmFile = File(targetDir, "job_${job.id}_audio.pcm")
-        val sceneFile = File(targetDir, "job_${job.id}_scenes.json")
+        val sceneFile = File(targetDir, "job_${job.id}_story.json")
+        val gagFile = File(targetDir, "job_${job.id}_gag_script.json")
         val animFile = File(targetDir, "job_${job.id}_anim.json")
         val mp4File = File(targetDir, "job_${job.id}.mp4")
+        val contactSheetFile = File(targetDir, "job_${job.id}_contact_sheet.png")
+
+        val channelSilentDefault = securePrefs.isSilentComedyEnabledForChannel(job.channelId)
+        var activeSilentScript: SilentGagScriptJson? = when {
+            gagFile.exists() -> SilentGagEngine.parseGagScriptJson(gagFile.readText()).getOrNull()
+            job.script.trim().startsWith("{") -> SilentGagEngine.parseGagScriptJson(job.script).getOrNull()
+            else -> null
+        }
+        var activeStory: UrduStoryJson? = when {
+            activeSilentScript != null -> null
+            sceneFile.exists() -> UrduStoryEngine.parseStoryJson(sceneFile.readText()).getOrNull()
+            job.script.trim().startsWith("{") -> UrduStoryEngine.parseStoryJson(job.script).getOrNull()
+            else -> null
+        }
+
+        fun isSilentComedyJob(): Boolean {
+            if (activeSilentScript != null) return true
+            if (activeStory != null) return false
+            return channelSilentDefault
+        }
+
+        var lastRenderResult: CartoonRenderResult? = null
+        var lastSilentRenderResult: SilentComedyRenderResult? = null
 
         val channel = if (job.channelId > 0L) dao.getChannelById(job.channelId) else null
 
@@ -207,15 +247,19 @@ class PipelineRunner(
             var stepError = ""
 
             try {
+                val silentModeActive = isSilentComedyJob()
                 when (currentStep.step) {
                     PipelineSteps.IDEA -> {
                         if (job.title.isBlank()) {
-                            val aiIdea = councilService.generateText(
+                            val prompt = if (silentModeActive) {
+                                "Give a short catchy silent 2D slapstick comedy cartoon metadata title (max 8 words) about funny everyday mishaps."
+                            } else {
                                 "Give a short catchy Urdu 2D-cartoon story title (max 8 words) about honesty or kindness."
-                            )
+                            }
+                            val aiIdea = councilService.generateText(prompt)
                             if (aiIdea.isSuccess) {
                                 val res = aiIdea.getOrThrow()
-                                val cleanTitle = res.text.lines().firstOrNull { it.isNotBlank() }?.take(85) ?: "نیکی کا صلہ"
+                                val cleanTitle = res.text.lines().firstOrNull { it.isNotBlank() }?.take(85) ?: "Funny Street Slapstick"
                                 job = job.copy(title = cleanTitle, updatedAt = System.currentTimeMillis())
                                 dao.updateQueue(job)
                                 providerUsed = res.providerLabel
@@ -224,38 +268,107 @@ class PipelineRunner(
                                 throw IllegalStateException("آئیڈیا خالی ہے اور کوئی فعال AI کلید موجود نہیں: ${aiIdea.exceptionOrNull()?.localizedMessage}")
                             }
                         } else {
-                            providerUsed = "Job Brief"
+                            providerUsed = "Job Brief (${if (silentModeActive) "Silent Comedy" else "Urdu Story"})"
                             outputRef = job.title
                         }
                     }
 
                     PipelineSteps.SCRIPT -> {
-                        if (job.script.isBlank()) {
-                            val aiScript = councilService.generateText(
-                                "Write a 3-sentence Urdu 2D-cartoon story narration for kids on title: ${job.title}"
-                            )
-                            if (aiScript.isSuccess) {
-                                val res = aiScript.getOrThrow()
-                                job = job.copy(script = res.text.trim(), updatedAt = System.currentTimeMillis())
-                                dao.updateQueue(job)
-                                providerUsed = res.providerLabel
-                                outputRef = "${res.text.length} chars"
+                        val pastStories = try {
+                            if (job.channelId > 0L) dao.getStoriesForChannel(job.channelId).first() else emptyList()
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+
+                        if (silentModeActive) {
+                            if (job.script.isBlank()) {
+                                val gagRes = SilentGagEngine.generateGagScriptWithCouncil(
+                                    councilService = councilService,
+                                    topic = job.title,
+                                    videoType = job.videoType,
+                                    pastStories = pastStories
+                                )
+                                if (gagRes.isSuccess) {
+                                    val gScript = gagRes.getOrThrow()
+                                    activeSilentScript = gScript
+                                    val jsonText = SilentGagEngine.toJsonString(gScript)
+                                    gagFile.writeText(jsonText)
+                                    job = job.copy(script = jsonText, updatedAt = System.currentTimeMillis())
+                                    dao.updateQueue(job)
+                                    providerUsed = "AI Council (Silent 2D Comedy Gag JSON)"
+                                    outputRef = "${gScript.gags.size} visual gags • ${gScript.totalDurationSeconds()}s • Voice/Subtitles OFF"
+                                } else {
+                                    throw IllegalStateException("گیگ اسکرپٹ خالی ہے اور AI کلید دستیاب نہیں: ${gagRes.exceptionOrNull()?.localizedMessage}")
+                                }
                             } else {
-                                throw IllegalStateException("اسکرپٹ خالی ہے اور AI کلید دستیاب نہیں: ${aiScript.exceptionOrNull()?.localizedMessage}")
+                                val parsedGag = activeSilentScript ?: SilentGagEngine.parseGagScriptJson(job.script).getOrNull()
+                                val gScript = parsedGag ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                    titleMetadata = job.title,
+                                    topicHint = job.script,
+                                    videoType = job.videoType
+                                )
+                                activeSilentScript = gScript
+                                gagFile.writeText(SilentGagEngine.toJsonString(gScript))
+                                providerUsed = if (parsedGag != null) "Provided Gag Script JSON" else "SilentGagEngine Compilation Builder"
+                                outputRef = "${gScript.gags.size} visual gags • ${gScript.totalDurationSeconds()}s • ${gScript.theme}"
                             }
                         } else {
-                            providerUsed = "Provided Script"
-                            outputRef = "${job.script.length} chars"
+                            if (job.script.isBlank()) {
+                                val structuredRes = UrduStoryEngine.generateStructuredStoryWithCouncil(
+                                    councilService = councilService,
+                                    topic = job.title,
+                                    videoType = job.videoType
+                                )
+                                if (structuredRes.isSuccess) {
+                                    val story = structuredRes.getOrThrow()
+                                    activeStory = story
+                                    sceneFile.writeText(UrduStoryEngine.toJsonString(story))
+                                    val narration = story.fullNarrationText().ifBlank { story.moralLesson }
+                                    job = job.copy(script = narration, updatedAt = System.currentTimeMillis())
+                                    dao.updateQueue(job)
+                                    providerUsed = "AI Council (RTL Urdu Story JSON)"
+                                    outputRef = "${story.scenes.size} scenes • ${narration.length} chars"
+                                } else {
+                                    throw IllegalStateException("اسکرپٹ خالی ہے اور AI کلید دستیاب نہیں: ${structuredRes.exceptionOrNull()?.localizedMessage}")
+                                }
+                            } else {
+                                val parsedExisting = activeStory ?: UrduStoryEngine.parseStoryJson(job.script).getOrNull()
+                                val story = parsedExisting ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                    title = job.title,
+                                    scriptUrdu = job.script,
+                                    videoType = job.videoType
+                                )
+                                activeStory = story
+                                sceneFile.writeText(UrduStoryEngine.toJsonString(story))
+                                providerUsed = if (parsedExisting != null) "Provided Story JSON" else "Urdu Story JSON Builder"
+                                outputRef = "${story.scenes.size} scenes • ${job.script.length} chars"
+                            }
                         }
                     }
 
                     PipelineSteps.PROOFREAD -> {
-                        val text = job.script.trim()
-                        if (text.length < 15) {
-                            throw IllegalStateException("اسکرپٹ بہت مختصر ہے (${text.length} حروف)۔ کم از کم 15 حروف درکار ہیں۔")
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also { activeSilentScript = it }
+                            if (!gScript.silentMode || !gScript.disableVoiceAndSubtitles || gScript.hasTextSentencesInBubbles()) {
+                                throw IllegalStateException("Silent 2D Comedy Mode خلاف ورزی: مکالمے/سب ٹائٹلز یا جملے ممنوع ہیں۔")
+                            }
+                            if (gScript.gags.any { it.durationSeconds !in 6..15 }) {
+                                throw IllegalStateException("ہر گیگ کا دورانیہ 6 سے 15 سیکنڈ کے درمیان ہونا ضروری ہے۔")
+                            }
+                            providerUsed = "Silent Gag Timing & Zero-Text Validator"
+                            outputRef = "${gScript.gags.size} gags verified (6-15s each, zero text on-screen)"
+                        } else {
+                            val text = job.script.trim()
+                            if (text.length < 15) {
+                                throw IllegalStateException("اسکرپٹ بہت مختصر ہے (${text.length} حروف)۔ کم از کم 15 حروف درکار ہیں۔")
+                            }
+                            providerUsed = "Deterministic RTL Proofreader"
+                            outputRef = "Verified (${text.split(" ").size} words)"
                         }
-                        providerUsed = "Deterministic Proofreader"
-                        outputRef = "Verified (${text.split(" ").size} words)"
                     }
 
                     PipelineSteps.COMPLIANCE -> {
@@ -264,94 +377,277 @@ class PipelineRunner(
                         } catch (_: Exception) {
                             emptyList()
                         }
-                        val similarity = VarietyEngine().calculateSimilarity(job.title, pastStories)
-                        val audit = ComplianceAgent().auditScript(job.title, job.script, similarity)
-                        dao.insertComplianceAudit(
-                            ComplianceAuditEntity(
-                                channelId = job.channelId,
-                                title = job.title,
-                                passed = audit.isPassed,
-                                similarityScore = similarity,
-                                reason = audit.reason
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also { activeSilentScript = it }
+                            val orig = SilentGagEngine.checkOriginality(gScript, pastStories)
+                            val complianceText = "${gScript.titleMetadata} ${gScript.gags.joinToString(" ") { it.twistSummary }}"
+                            val audit = ComplianceAgent().auditScript(job.title, complianceText, orig.similarityScore)
+                            val passedAll = orig.isOriginal && audit.isPassed
+                            dao.insertComplianceAudit(
+                                ComplianceAuditEntity(
+                                    channelId = job.channelId,
+                                    title = job.title,
+                                    passed = passedAll,
+                                    similarityScore = orig.similarityScore,
+                                    reason = if (!orig.isOriginal) orig.reasonUrdu else audit.reason
+                                )
                             )
-                        )
-                        if (!audit.isPassed) {
-                            throw IllegalStateException(audit.reason)
+                            if (!passedAll) {
+                                throw IllegalStateException(if (!orig.isOriginal) orig.reasonUrdu else audit.reason)
+                            }
+                            providerUsed = "SilentGag Originality + ComplianceAgent"
+                            outputRef = "Original • Similarity ${(orig.similarityScore * 100).toInt()}% • PASS"
+                        } else {
+                            val similarity = VarietyEngine().calculateSimilarity(job.title, pastStories)
+                            val audit = ComplianceAgent().auditScript(job.title, job.script, similarity)
+                            dao.insertComplianceAudit(
+                                ComplianceAuditEntity(
+                                    channelId = job.channelId,
+                                    title = job.title,
+                                    passed = audit.isPassed,
+                                    similarityScore = similarity,
+                                    reason = audit.reason
+                                )
+                            )
+                            if (!audit.isPassed) {
+                                throw IllegalStateException(audit.reason)
+                            }
+                            providerUsed = "VarietyEngine + ComplianceAgent"
+                            outputRef = "Similarity ${(similarity * 100).toInt()}% • PASS"
                         }
-                        providerUsed = "VarietyEngine + ComplianceAgent"
-                        outputRef = "Similarity ${(similarity * 100).toInt()}% • PASS"
                     }
 
                     PipelineSteps.VOICE -> {
-                        // Synthesize a clean PCM track matching exact video duration for guaranteed AAC muxing
-                        val sampleRate = 44100
-                        val totalSamples = sampleRate * durationSeconds
-                        writeWarmNarrationPcm(pcmFile, sampleRate, totalSamples, job.script)
-                        providerUsed = "PCM Voice Envelope Synth"
-                        outputRef = "${pcmFile.name} (${pcmFile.length() / 1024} KB, ${durationSeconds}s)"
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also {
+                                activeSilentScript = it
+                                gagFile.writeText(SilentGagEngine.toJsonString(it))
+                            }
+                            // Strictly enforce Music + SFX licensing before proceeding; Urdu TTS is OFF
+                            val licCheck = MusicLicenseGuard.verifyAudioLicenses(gScript.allAudioLicenses())
+                            if (!licCheck.allowed) {
+                                throw IllegalStateException("میوزک لائسنس بلاک: ${licCheck.blockedReasons.joinToString(" | ")}")
+                            }
+                            CharacterSpriteLibrary.silentComedyAssetLicenses(job.channelId).forEach { lic ->
+                                if (dao.getAssetLicenseByKey(lic.assetKey) == null) {
+                                    dao.insertAssetLicense(lic)
+                                }
+                            }
+                            providerUsed = "ComedyAudioMixer (-18 LUFS Music + SFX, TTS OFF)"
+                            outputRef = "${gScript.gags.sumOf { it.sfxCues.size }} SFX cues • Licensed Music Verified"
+                        } else {
+                            val story = activeStory ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                title = job.title,
+                                scriptUrdu = job.script,
+                                videoType = job.videoType
+                            ).also {
+                                activeStory = it
+                                sceneFile.writeText(UrduStoryEngine.toJsonString(it))
+                            }
+                            CharacterSpriteLibrary.defaultAssetLicenses(job.channelId).forEach { lic ->
+                                if (dao.getAssetLicenseByKey(lic.assetKey) == null) {
+                                    dao.insertAssetLicense(lic)
+                                }
+                            }
+                            providerUsed = "UrduVoiceLipSyncEngine (Ready)"
+                            outputRef = "${story.scenes.sumOf { it.dialogues.size }} dialogue cues queued"
+                        }
                     }
 
                     PipelineSteps.IMAGES -> {
-                        val scenes = JSONArray().apply {
-                            put(JSONObject().put("scene", 1).put("bg", "#1565C0").put("caption", job.title.take(36)))
-                            put(JSONObject().put("scene", 2).put("bg", "#E65100").put("caption", "Toon Pilot Urdu Story"))
-                            put(JSONObject().put("scene", 3).put("bg", "#2E7D32").put("caption", job.script.take(48)))
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also { activeSilentScript = it }
+                            gagFile.writeText(SilentGagEngine.toJsonString(gScript))
+                            providerUsed = "CharacterSpriteLibrary (Comic Rigs + Painterly Backdrops)"
+                            outputRef = "${gagFile.name} (${gScript.theme}, ${gScript.characters.joinToString(",")})"
+                        } else {
+                            val story = activeStory ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                title = job.title,
+                                scriptUrdu = job.script,
+                                videoType = job.videoType
+                            ).also { activeStory = it }
+                            sceneFile.writeText(UrduStoryEngine.toJsonString(story))
+                            providerUsed = "CharacterSpriteLibrary (10-Layer Rigs)"
+                            outputRef = "${sceneFile.name} (${story.scenes.size} scenes, ${story.characters.joinToString(",")})"
                         }
-                        sceneFile.writeText(scenes.toString(2))
-                        providerUsed = "2D Scene Planner"
-                        outputRef = "${sceneFile.name} (3 scenes)"
                     }
 
                     PipelineSteps.ANIMATION -> {
-                        val anim = JSONObject()
-                            .put("fps", 15)
-                            .put("durationSec", durationSeconds)
-                            .put("tween", "bounce_loop")
-                            .put("characters", 2)
-                        animFile.writeText(anim.toString(2))
-                        providerUsed = "Keyframe Tween Engine"
-                        outputRef = "${animFile.name} (${durationSeconds * 15} frames)"
+                        val fps = 15
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also { activeSilentScript = it }
+                            val anim = JSONObject()
+                                .put("mode", "SILENT_2D_COMEDY")
+                                .put("fps", fps)
+                                .put("gags", gScript.gags.size)
+                                .put("expressionsCount", 9)
+                                .put("subtitles", "DISABLED")
+                                .put("ttsLipSync", "DISABLED")
+                                .put("characters", JSONArray(gScript.characters))
+                            animFile.writeText(anim.toString(2))
+                            providerUsed = "RigAnimator (Squash/Stretch + 9 Expressions + Push-In Camera)"
+                            outputRef = "${animFile.name} (${gScript.totalDurationSeconds() * fps} est. frames)"
+                        } else {
+                            val story = activeStory ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                title = job.title,
+                                scriptUrdu = job.script,
+                                videoType = job.videoType
+                            ).also { activeStory = it }
+                            val anim = JSONObject()
+                                .put("fps", fps)
+                                .put("scenes", story.scenes.size)
+                                .put("rigModel", "10-layer articulated + RMS lip-sync")
+                                .put("subtitles", "Noto Nastaliq RTL StaticLayout")
+                                .put("characters", JSONArray(story.characters))
+                            animFile.writeText(anim.toString(2))
+                            providerUsed = "RigAnimator + LipSyncSolver"
+                            outputRef = "${animFile.name} (${story.totalDurationSeconds() * fps} est. frames)"
+                        }
                     }
 
                     PipelineSteps.RENDER -> {
-                        val isShort = !job.videoType.equals("Long", ignoreCase = true)
-                        val width = if (isShort) 480 else 854
-                        val height = if (isShort) 854 else 480
-                        if (!pcmFile.exists() || pcmFile.length() == 0L) {
-                            writeWarmNarrationPcm(pcmFile, 44100, 44100 * durationSeconds, job.script)
+                        val pastStories = try {
+                            if (job.channelId > 0L) dao.getStoriesForChannel(job.channelId).first() else emptyList()
+                        } catch (_: Exception) {
+                            emptyList()
                         }
-                        renderMp4WithAudio(
-                            title = job.title,
-                            subtitle = job.script.take(64),
-                            pcmFile = pcmFile,
-                            outputFile = mp4File,
-                            width = width,
-                            height = height,
-                            durationSeconds = durationSeconds
-                        ) { pct ->
-                            updateProgressNotification(job.title, "MP4 رینڈرنگ: $pct%", pct, ongoing = true)
-                            onStepChanged(PipelineSteps.RENDER, "رینڈرنگ $pct%")
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            ).also { activeSilentScript = it }
+                            val silentRes = cartoonRenderer.renderSilentComedyMp4(
+                                script = gScript,
+                                pastStories = pastStories,
+                                outputMp4File = mp4File,
+                                contactSheetFile = contactSheetFile,
+                                workDir = targetDir,
+                                fps = 15
+                            ) { pct, stageUrdu ->
+                                updateProgressNotification(job.title, "$stageUrdu ($pct%)", pct, ongoing = true)
+                                onStepChanged(PipelineSteps.RENDER, "$stageUrdu ($pct%)")
+                            }
+                            lastSilentRenderResult = silentRes
+                            job = job.copy(outputFilePath = mp4File.absolutePath, updatedAt = System.currentTimeMillis())
+                            dao.updateQueue(job)
+                            providerUsed = "CartoonRenderer (Silent 2D Comedy + Contact Sheet)"
+                            outputRef = "${mp4File.name} (${(mp4File.length() / 1024L).coerceAtLeast(1L)} KB, ${silentRes.width}x${silentRes.height})"
+                        } else {
+                            val story = activeStory ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                title = job.title,
+                                scriptUrdu = job.script,
+                                videoType = job.videoType
+                            ).also { activeStory = it }
+                            val renderRes = cartoonRenderer.renderCartoonMp4(
+                                story = story,
+                                outputMp4File = mp4File,
+                                workDir = targetDir,
+                                fps = 15
+                            ) { pct, stageUrdu ->
+                                updateProgressNotification(job.title, "$stageUrdu ($pct%)", pct, ongoing = true)
+                                onStepChanged(PipelineSteps.RENDER, "$stageUrdu ($pct%)")
+                            }
+                            lastRenderResult = renderRes
+                            job = job.copy(outputFilePath = mp4File.absolutePath, updatedAt = System.currentTimeMillis())
+                            dao.updateQueue(job)
+                            providerUsed = "CartoonRenderer (${renderRes.audioProviderLabel})"
+                            outputRef = "${mp4File.name} (${(mp4File.length() / 1024L).coerceAtLeast(1L)} KB, ${renderRes.width}x${renderRes.height})"
                         }
-                        job = job.copy(outputFilePath = mp4File.absolutePath, updatedAt = System.currentTimeMillis())
-                        dao.updateQueue(job)
-                        providerUsed = "MediaCodec H.264 + AAC"
-                        outputRef = "${mp4File.name} (${(mp4File.length() / 1024L).coerceAtLeast(1L)} KB)"
                     }
 
                     PipelineSteps.FILE_CHECK -> {
                         val checkPath = job.outputFilePath.ifBlank { mp4File.absolutePath }
                         val target = File(checkPath)
-                        val verify = verifyVideoFile(target)
-                        providerUsed = "MediaMetadataRetriever + MediaExtractor"
-                        outputRef = verify
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.buildOriginalDeterministicGagScript(
+                                titleMetadata = job.title,
+                                topicHint = job.script,
+                                videoType = job.videoType
+                            )
+                            val pastStories = try {
+                                if (job.channelId > 0L) dao.getStoriesForChannel(job.channelId).first() else emptyList()
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                            val gateReport = lastSilentRenderResult?.qualityGate ?: CartoonQualityGate.evaluateSilentComedyMp4(
+                                mp4File = target,
+                                contactSheetFile = contactSheetFile,
+                                script = gScript,
+                                audioResult = null,
+                                pastStories = pastStories
+                            )
+                            if (!gateReport.passed) {
+                                throw IllegalStateException("Silent Comedy Quality Gate ناکام (${gateReport.scoreOutOf100}/100): ${gateReport.blockingReasonsUrdu.joinToString(" | ")}")
+                            }
+                            val verify = verifyVideoFile(target)
+                            providerUsed = "CartoonQualityGate (Silent Comedy + Music License)"
+                            outputRef = "Quality ${gateReport.scoreOutOf100}/100 • $verify"
+                        } else {
+                            val story = activeStory ?: UrduStoryEngine.buildFromScriptDeterministic(
+                                title = job.title,
+                                scriptUrdu = job.script,
+                                videoType = job.videoType
+                            )
+                            val gateReport = lastRenderResult?.qualityGate ?: CartoonQualityGate.evaluateRenderedMp4(
+                                mp4File = target,
+                                story = story,
+                                pcmBytes = null,
+                                frameEnvelopes = null,
+                                subtitleCues = null
+                            )
+                            if (!gateReport.passed) {
+                                throw IllegalStateException("Quality Gate ناکام (${gateReport.scoreOutOf100}/100): ${gateReport.blockingReasonsUrdu.joinToString(" | ")}")
+                            }
+                            val verify = verifyVideoFile(target)
+                            providerUsed = "CartoonQualityGate + MediaExtractor"
+                            outputRef = "Quality ${gateReport.scoreOutOf100}/100 • $verify"
+                        }
                     }
 
                     PipelineSteps.UPLOAD -> {
+                        if (silentModeActive) {
+                            val gScript = activeSilentScript ?: SilentGagEngine.parseGagScriptJson(job.script).getOrNull()
+                            if (gScript != null) {
+                                val licGuard = MusicLicenseGuard.verifyAudioLicenses(gScript.allAudioLicenses())
+                                if (!licGuard.allowed) {
+                                    throw IllegalStateException("اپلوڈ بلاک (بغیر لائسنس میوزک): ${licGuard.blockedReasons.joinToString(" | ")}")
+                                }
+                            }
+                        }
                         val autoPost = securePrefs.autoPostApprovedTemplates
                         val reviewMode = securePrefs.reviewMode
 
+                        val publishSource = if (bypassDryRun || autoPost || job.status == "APPROVED") {
+                            ActionPolicyGuard.TriggerSource.USER_APPROVED
+                        } else {
+                            ActionPolicyGuard.TriggerSource.AUTONOMOUS_SAFE_SCHEDULER
+                        }
+                        val policyVerdict = InstinctMemoryEngine(dao).evaluateAndAudit(
+                            channelId = job.channelId,
+                            action = ActionPolicyGuard.GuardedAction.PUBLISH_VIDEO,
+                            source = publishSource,
+                            targetRef = "queue_job:${job.id}"
+                        )
+
                         // Requirement 8: Posting goes through approval queue by default unless auto-post approved templates is enabled
-                        if (!bypassDryRun && !autoPost && job.status != "APPROVED") {
+                        if (!policyVerdict.allowed || (!bypassDryRun && !autoPost && job.status != "APPROVED")) {
                             stepOutcomeStatus = PipelineStepEntity.STATUS_SKIPPED
                             providerUsed = "Approval Queue Guard"
                             val skipReason = "منظوری کے منتظر: ویڈیو تیار ہے، پوسٹ کرنے کے لیے Posting Health یا Pipeline اسکرین میں منظوری دیں۔"
@@ -413,11 +709,18 @@ class PipelineRunner(
 
                         val videoFile = File(job.outputFilePath.ifBlank { mp4File.absolutePath })
                         val reqPrivacy = job.requestedPrivacy.ifBlank { "unlisted" }
+                        val uploadTitle = activeSilentScript?.titleMetadata?.ifBlank { job.title } ?: job.title
+                        val uploadDesc = activeSilentScript?.descriptionMetadata?.ifBlank {
+                            "Original silent 2D slapstick comedy animation.\n\n#ToonPilot #SilentComedy #2DCartoon"
+                        } ?: "${job.script}\n\n#ToonPilot #UrduCartoon"
+                        val uploadTags = activeSilentScript?.tagsMetadata?.takeIf { it.isNotEmpty() }
+                            ?: listOf("ToonPilot", "UrduCartoon", "KidsStory")
+
                         val uploadRes = uploadManager.uploadVideoFile(
                             file = videoFile,
-                            title = job.title,
-                            description = "${job.script}\n\n#ToonPilot #UrduCartoon",
-                            tags = listOf("ToonPilot", "UrduCartoon", "KidsStory"),
+                            title = uploadTitle,
+                            description = uploadDesc,
+                            tags = uploadTags,
                             oauthAccessToken = token,
                             privacyStatus = reqPrivacy,
                             madeForKids = true,
@@ -678,12 +981,19 @@ class PipelineRunner(
         onProgress: suspend (Int) -> Unit
     ) {
         var codec: MediaCodec? = null
+        var codecStarted = false
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var videoSamplesWritten = 0
+        var lastPtsUs = -1L
+        var completedCleanly = false
+
         try {
             val fps = 15
             val totalFrames = fps * durationSeconds
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            val safeW = if (width % 2 == 0) width else width - 1
+            val safeH = if (height % 2 == 0) height else height - 1
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, safeW, safeH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, 650_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -693,10 +1003,12 @@ class PipelineRunner(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val inputSurface = codec.createInputSurface()
             codec.start()
+            codecStarted = true
 
-            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var outputFormat: MediaFormat? = null
             var trackIndex = -1
             val bufferInfo = MediaCodec.BufferInfo()
+            val sampleInfo = MediaCodec.BufferInfo()
 
             val skyPaint = Paint()
             val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 193, 7) }
@@ -718,23 +1030,42 @@ class PipelineRunner(
 
             fun drainVideo(endOfStream: Boolean) {
                 if (endOfStream) codec.signalEndOfInputStream()
+                var eosIdleLoops = 0
                 while (true) {
                     val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
                     when {
-                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) break
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) break
+                            if (++eosIdleLoops > 400) break
+                            Thread.sleep(5)
+                        }
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            if (!muxerStarted) {
-                                trackIndex = muxer.addTrack(codec.outputFormat)
-                                muxer.start()
-                                muxerStarted = true
+                            if (outputFormat == null) {
+                                outputFormat = codec.outputFormat
                             }
                         }
                         outIdx >= 0 -> {
+                            eosIdleLoops = 0
                             val buf = codec.getOutputBuffer(outIdx)
-                            if (buf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (buf != null && !isConfig && bufferInfo.size > 0) {
+                                val fmt = outputFormat ?: codec.outputFormat.also { outputFormat = it }
+                                if (!muxerStarted) {
+                                    muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { m ->
+                                        trackIndex = m.addTrack(fmt)
+                                        m.start()
+                                    }
+                                    muxerStarted = true
+                                }
+                                val targetPtsUs = (videoSamplesWritten.toLong() * 1_000_000L) / fps
+                                val safePtsUs = if (targetPtsUs > lastPtsUs) targetPtsUs else lastPtsUs + 1L
+                                lastPtsUs = safePtsUs
                                 buf.position(bufferInfo.offset)
                                 buf.limit(bufferInfo.offset + bufferInfo.size)
-                                muxer.writeSampleData(trackIndex, buf, bufferInfo)
+                                val cleanFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                                sampleInfo.set(bufferInfo.offset, bufferInfo.size, safePtsUs, cleanFlags)
+                                muxer!!.writeSampleData(trackIndex, buf, sampleInfo)
+                                videoSamplesWritten++
                             }
                             codec.releaseOutputBuffer(outIdx, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
@@ -752,22 +1083,22 @@ class PipelineRunner(
                         (101 + (45 * sin(t * PI))).toInt().coerceIn(0, 255),
                         192
                     )
-                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), skyPaint)
-                    canvas.drawCircle(width * 0.8f, height * 0.18f, 44f, sunPaint)
-                    canvas.drawRect(0f, height * 0.72f, width.toFloat(), height.toFloat(), hillPaint)
+                    canvas.drawRect(0f, 0f, safeW.toFloat(), safeH.toFloat(), skyPaint)
+                    canvas.drawCircle(safeW * 0.8f, safeH * 0.18f, 44f, sunPaint)
+                    canvas.drawRect(0f, safeH * 0.72f, safeW.toFloat(), safeH.toFloat(), hillPaint)
 
-                    val cx = 70f + (width - 140f) * t
+                    val cx = 70f + (safeW - 140f) * t
                     val bounce = kotlin.math.abs(sin(t * PI * 6)).toFloat() * 55f
-                    val cy = height * 0.62f - bounce
+                    val cy = safeH * 0.62f - bounce
                     canvas.drawCircle(cx, cy, 52f, heroPaint)
                     canvas.drawCircle(cx - 16f, cy - 10f, 10f, eyePaint)
                     canvas.drawCircle(cx + 16f, cy - 10f, 10f, eyePaint)
                     canvas.drawCircle(cx - 14f, cy - 10f, 4f, pupilPaint)
                     canvas.drawCircle(cx + 18f, cy - 10f, 4f, pupilPaint)
 
-                    canvas.drawText("Toon Pilot (${frame / fps + 1}s/${durationSeconds}s)", width / 2f, 80f, titlePaint)
-                    canvas.drawText(title.take(28), width / 2f, 125f, subPaint)
-                    canvas.drawText(subtitle.take(34), width / 2f, height * 0.84f, subPaint)
+                    canvas.drawText("Toon Pilot (${frame / fps + 1}s/${durationSeconds}s)", safeW / 2f, 80f, titlePaint)
+                    canvas.drawText(title.take(28), safeW / 2f, 125f, subPaint)
+                    canvas.drawText(subtitle.take(34), safeW / 2f, safeH * 0.84f, subPaint)
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -777,19 +1108,45 @@ class PipelineRunner(
                 }
             }
             drainVideo(true)
+
+            if (!muxerStarted || videoSamplesWritten <= 0) {
+                throw IllegalStateException("Pipeline video encoder produced 0 samples.")
+            }
+            muxerStarted = false
+            muxer!!.stop()
+            completedCleanly = true
         } finally {
-            try { codec?.stop() } catch (_: Exception) {}
+            if (codecStarted) {
+                try { codec?.stop() } catch (_: Exception) {}
+            }
             try { codec?.release() } catch (_: Exception) {}
-            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            if (muxerStarted) {
+                muxerStarted = false
+                if (videoSamplesWritten > 0) {
+                    try { muxer?.stop() } catch (_: Exception) {}
+                }
+            }
             try { muxer?.release() } catch (_: Exception) {}
+            if (!completedCleanly) {
+                try { outFile.delete() } catch (_: Exception) {}
+            }
         }
     }
 
     private fun encodeAudioOnly(pcmFile: File, outFile: File, sampleRate: Int) {
-        val pcmBytes = pcmFile.readBytes()
+        val rawBytes = pcmFile.readBytes()
+        val validByteLen = rawBytes.size - (rawBytes.size % 2)
+        if (validByteLen < 2) {
+            throw IllegalStateException("PCM audio file empty (${rawBytes.size} bytes).")
+        }
         var codec: MediaCodec? = null
+        var codecStarted = false
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var audioSamplesWritten = 0
+        var lastPtsUs = -1L
+        var completedCleanly = false
+
         try {
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -799,14 +1156,17 @@ class PipelineRunner(
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
+            codecStarted = true
 
-            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var outputFormat: MediaFormat? = null
             var trackIndex = -1
             val bufferInfo = MediaCodec.BufferInfo()
+            val sampleInfo = MediaCodec.BufferInfo()
             var offset = 0
             var totalSamplesFed = 0L
             var inputDone = false
             var outputDone = false
+            var idleSpinCount = 0
 
             while (!outputDone) {
                 if (!inputDone) {
@@ -815,9 +1175,10 @@ class PipelineRunner(
                         val inBuf = codec.getInputBuffer(inIdx)
                         if (inBuf != null) {
                             inBuf.clear()
-                            val chunkSize = minOf(inBuf.capacity(), pcmBytes.size - offset)
+                            var chunkSize = minOf(inBuf.capacity(), validByteLen - offset)
+                            chunkSize -= (chunkSize % 2)
                             if (chunkSize > 0) {
-                                inBuf.put(pcmBytes, offset, chunkSize)
+                                inBuf.put(rawBytes, offset, chunkSize)
                                 val ptsUs = (totalSamplesFed * 1_000_000L) / sampleRate
                                 codec.queueInputBuffer(inIdx, 0, chunkSize, ptsUs, 0)
                                 offset += chunkSize
@@ -833,19 +1194,40 @@ class PipelineRunner(
 
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000L)
                 when {
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (inputDone && ++idleSpinCount > 400) break
+                    }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (!muxerStarted) {
-                            trackIndex = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
+                        if (outputFormat == null) {
+                            outputFormat = codec.outputFormat
                         }
                     }
                     outIdx >= 0 -> {
+                        idleSpinCount = 0
                         val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
+                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (outBuf != null && !isConfig && bufferInfo.size > 0) {
+                            val fmt = outputFormat ?: codec.outputFormat.also { outputFormat = it }
+                            if (!muxerStarted) {
+                                muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { m ->
+                                    trackIndex = m.addTrack(fmt)
+                                    m.start()
+                                }
+                                muxerStarted = true
+                            }
+                            val safePtsUs = if (bufferInfo.presentationTimeUs > lastPtsUs) {
+                                bufferInfo.presentationTimeUs
+                            } else {
+                                lastPtsUs + 1L
+                            }
+                            lastPtsUs = safePtsUs
+
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                            val cleanFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                            sampleInfo.set(bufferInfo.offset, bufferInfo.size, safePtsUs, cleanFlags)
+                            muxer!!.writeSampleData(trackIndex, outBuf, sampleInfo)
+                            audioSamplesWritten++
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -854,11 +1236,28 @@ class PipelineRunner(
                     }
                 }
             }
+
+            if (!muxerStarted || audioSamplesWritten <= 0) {
+                throw IllegalStateException("Pipeline AAC audio encoder produced 0 samples.")
+            }
+            muxerStarted = false
+            muxer!!.stop()
+            completedCleanly = true
         } finally {
-            try { codec?.stop() } catch (_: Exception) {}
+            if (codecStarted) {
+                try { codec?.stop() } catch (_: Exception) {}
+            }
             try { codec?.release() } catch (_: Exception) {}
-            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            if (muxerStarted) {
+                muxerStarted = false
+                if (audioSamplesWritten > 0) {
+                    try { muxer?.stop() } catch (_: Exception) {}
+                }
+            }
             try { muxer?.release() } catch (_: Exception) {}
+            if (!completedCleanly) {
+                try { outFile.delete() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -867,45 +1266,95 @@ class PipelineRunner(
         val audEx = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var totalWritten = 0
+        var completedCleanly = false
+
         try {
             vidEx.setDataSource(videoFile.absolutePath)
             audEx.setDataSource(audioFile.absolutePath)
-            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
-            val vidSrcTrack = 0
+            val vidSrcTrack = (0 until vidEx.trackCount).firstOrNull { idx ->
+                vidEx.getTrackFormat(idx).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+            } ?: throw IllegalStateException("Video temp file has no video track.")
+
+            val audSrcTrack = (0 until audEx.trackCount).firstOrNull { idx ->
+                audEx.getTrackFormat(idx).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+            } ?: throw IllegalStateException("Audio temp file has no audio track.")
+
             vidEx.selectTrack(vidSrcTrack)
-            val vidMuxTrack = muxer.addTrack(vidEx.getTrackFormat(vidSrcTrack))
-
-            val audSrcTrack = 0
             audEx.selectTrack(audSrcTrack)
-            val audMuxTrack = muxer.addTrack(audEx.getTrackFormat(audSrcTrack))
 
+            val vidBuf = ByteBuffer.allocate(512 * 1024)
+            val audBuf = ByteBuffer.allocate(128 * 1024)
+            var vidSize = vidEx.readSampleData(vidBuf, 0)
+            if (vidSize <= 0) {
+                throw IllegalStateException("Video temp file contains 0 samples.")
+            }
+            var audSize = audEx.readSampleData(audBuf, 0)
+            if (audSize <= 0) {
+                throw IllegalStateException("Audio temp file contains 0 samples.")
+            }
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val vidMuxTrack = muxer.addTrack(vidEx.getTrackFormat(vidSrcTrack))
+            val audMuxTrack = muxer.addTrack(audEx.getTrackFormat(audSrcTrack))
             muxer.start()
             muxerStarted = true
 
-            val buffer = ByteBuffer.allocate(256 * 1024)
             val info = MediaCodec.BufferInfo()
+            var lastVidPtsUs = -1L
+            var lastAudPtsUs = -1L
 
-            fun copyTrack(extractor: MediaExtractor, dstTrack: Int) {
-                while (true) {
-                    val sampleSize = extractor.readSampleData(buffer, 0)
-                    if (sampleSize < 0) break
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = extractor.sampleTime
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(dstTrack, buffer, info)
-                    extractor.advance()
+            while (vidSize > 0 || audSize > 0) {
+                val vidTime = if (vidSize > 0) vidEx.sampleTime.coerceAtLeast(0L) else Long.MAX_VALUE
+                val audTime = if (audSize > 0) audEx.sampleTime.coerceAtLeast(0L) else Long.MAX_VALUE
+
+                if (vidTime <= audTime) {
+                    val safePts = if (vidTime > lastVidPtsUs) vidTime else lastVidPtsUs + 1L
+                    lastVidPtsUs = safePts
+                    val cleanFlags = vidEx.sampleFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                    info.set(0, vidSize, safePts, cleanFlags)
+                    vidBuf.position(0)
+                    vidBuf.limit(vidSize)
+                    muxer.writeSampleData(vidMuxTrack, vidBuf, info)
+                    totalWritten++
+                    vidEx.advance()
+                    vidBuf.clear()
+                    vidSize = vidEx.readSampleData(vidBuf, 0)
+                } else {
+                    val safePts = if (audTime > lastAudPtsUs) audTime else lastAudPtsUs + 1L
+                    lastAudPtsUs = safePts
+                    val cleanFlags = audEx.sampleFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                    info.set(0, audSize, safePts, cleanFlags)
+                    audBuf.position(0)
+                    audBuf.limit(audSize)
+                    muxer.writeSampleData(audMuxTrack, audBuf, info)
+                    totalWritten++
+                    audEx.advance()
+                    audBuf.clear()
+                    audSize = audEx.readSampleData(audBuf, 0)
                 }
             }
 
-            copyTrack(vidEx, vidMuxTrack)
-            copyTrack(audEx, audMuxTrack)
+            if (totalWritten <= 0) {
+                throw IllegalStateException("Combined A/V muxer wrote 0 samples.")
+            }
+            muxerStarted = false
+            muxer.stop()
+            completedCleanly = true
         } finally {
             try { vidEx.release() } catch (_: Exception) {}
             try { audEx.release() } catch (_: Exception) {}
-            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            if (muxerStarted) {
+                muxerStarted = false
+                if (totalWritten > 0) {
+                    try { muxer?.stop() } catch (_: Exception) {}
+                }
+            }
             try { muxer?.release() } catch (_: Exception) {}
+            if (!completedCleanly) {
+                try { outputFile.delete() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -1003,6 +1452,7 @@ class PipelineRunner(
             updatedAt = System.currentTimeMillis()
         )
         dao.updateQueue(updated)
+        appendAudit(updated.channelId, "USER_APPROVED", "JOB_APPROVED", "job:${updated.id}", "ALLOWED", "Approved '${updated.title}' for publishing")
         logSafe("INFO", updated.channelId, "Job #${updated.id} approved by user for publishing.")
         return updated
     }
@@ -1016,6 +1466,7 @@ class PipelineRunner(
             updatedAt = System.currentTimeMillis()
         )
         dao.updateQueue(updated)
+        appendAudit(updated.channelId, "USER_REVIEW", "JOB_REJECTED", "job:${updated.id}", "BLOCKED", reason)
         logSafe("INFO", updated.channelId, "Job #${updated.id} rejected: $reason")
         return updated
     }
@@ -1028,8 +1479,31 @@ class PipelineRunner(
             updatedAt = System.currentTimeMillis()
         )
         dao.updateQueue(updated)
+        appendAudit(updated.channelId, "USER_FALLBACK", "FALLBACK_POSTED", "job:${updated.id}", "ALLOWED", note)
         logSafe("INFO", updated.channelId, "Job #${updated.id} marked as FALLBACK_POSTED: $note")
         return updated
+    }
+
+    private suspend fun appendAudit(
+        channelId: Long,
+        actor: String,
+        action: String,
+        targetRef: String,
+        decision: String,
+        details: String
+    ) {
+        try {
+            dao.appendAuditLog(
+                AuditLogEntity(
+                    channelId = channelId,
+                    actor = actor,
+                    action = action,
+                    targetRef = targetRef,
+                    policyDecision = decision,
+                    details = securePrefs.redactSecrets(details)
+                )
+            )
+        } catch (_: Exception) {}
     }
 
     private suspend fun logSafe(level: String, channelId: Long, message: String) {

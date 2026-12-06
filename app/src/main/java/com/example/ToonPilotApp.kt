@@ -18,6 +18,9 @@ import com.example.data.secure.SecurePrefs
 import com.example.data.worker.AnalyticsSyncWorker
 import com.example.domain.diagnostics.FeatureTruthAudit
 import com.example.domain.pipeline.PipelineRunner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class ToonPilotApp : Application() {
@@ -84,7 +87,7 @@ class ToonPilotApp : Application() {
         runStartupStep("Room Database") {
             val db = AppDatabase.getDatabase(this)
             db.openHelper.writableDatabase
-            "Database schema v8 ready"
+            "Database schema v11 ready"
         }
 
         // Step 4: WorkManager & Periodic Sync / Verification / Watchlist Workers
@@ -193,7 +196,30 @@ class ToonPilotApp : Application() {
             "API Health, Diagnostics & Safe Marketplace ready"
         }
 
-        // Step 11: Complete
+        // Step 11: SupoClip Clip Engine (Part C)
+        runStartupStep("SupoClip Clip Engine (Part C)") {
+            val prefs = SecurePrefs(this)
+            if (prefs.isSupoClipConfigured()) {
+                com.example.data.worker.ClipEngineWorker.enqueueNow(this)
+                "SupoClip REST configured — resume worker scheduled"
+            } else {
+                "BLOCKED: SupoClip server URL/API key not configured yet"
+            }
+        }
+
+        // Step 12: ECC Checklists & Instinct Memory (Part D)
+        runStartupStep("ECC Checklists & Instinct Memory (Part D)") {
+            val dao = AppDatabase.getDatabase(this).appDao()
+            com.example.domain.instinct.InstinctMemoryEngine(dao)
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    com.example.domain.skills.SkillEngine(this@ToonPilotApp, dao).seedPartDSkillsIfMissing()
+                }
+            }
+            "TDD/Security checklists, InstinctMemoryEngine & ActionPolicyGuard ready"
+        }
+
+        // Step 13: Complete
         StartupTracker.markStepStarted(this, "App Ready")
         StartupTracker.markStepResult("App Launch Readiness", true, "Startup complete")
     }

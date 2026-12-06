@@ -7,20 +7,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AgentSkillEntity
 import com.example.ui.viewmodel.Phase7AViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillsScreen(viewModel: Phase7AViewModel) {
-    val skills by viewModel.skills.collectAsState()
-    val proposals by viewModel.proposals.collectAsState()
-    val statusMessage by viewModel.statusMessage.collectAsState()
+    val skills by viewModel.skills.collectAsStateWithLifecycle()
+    val proposals by viewModel.proposals.collectAsStateWithLifecycle()
+    val instincts by viewModel.instincts.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val enabled = viewModel.isSkillEngineEnabled()
 
     var editingSkill by remember { mutableStateOf<AgentSkillEntity?>(null) }
@@ -97,6 +103,68 @@ fun SkillsScreen(viewModel: Phase7AViewModel) {
                                 }
                                 OutlinedButton(onClick = { viewModel.rejectProposal(proposal) }) {
                                     Text("مسترد کریں")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Security, contentDescription = "Policy Guard")
+                                Text("Instinct Memory (صرف ماپے گئے نتائج)", style = MaterialTheme.typography.titleSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.rebuildInstinctsFromMeasuredStats() },
+                                modifier = Modifier.testTag("refresh_instincts_button")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("اپڈیٹ")
+                            }
+                        }
+                        Text(
+                            "میموری اور ویب ٹیکسٹ صرف ان ٹرسٹڈ تجاویز ہیں — یہ پالیسی، پوسٹنگ یا ${'$'}0 خرچ کی حد خودکار نہیں بدل سکتے۔",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (instincts.isEmpty()) {
+                            Text(
+                                "No data — ابھی کوئی ماپا گیا ویڈیو ڈیٹا (views / watch time) موجود نہیں۔",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            instincts.forEach { inst ->
+                                Surface(
+                                    tonalElevation = 1.dp,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            "[${inst.domain}] ${inst.pattern}",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            "Confidence: ${String.format(Locale.US, "%.0f%%", inst.confidence * 100.0)} • ${inst.evidenceSummary}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                 }
                             }
                         }
