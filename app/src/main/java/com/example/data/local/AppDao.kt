@@ -391,6 +391,40 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInstincts(instincts: List<InstinctEntity>)
+
+    // Free AI Autonomous Job Manager & Model Download Cache (v12)
+    @Query("SELECT * FROM free_ai_jobs ORDER BY updatedAt DESC LIMIT 100")
+    fun getAllFreeAiJobs(): Flow<List<FreeAiJobEntity>>
+
+    @Query("SELECT * FROM free_ai_jobs ORDER BY updatedAt DESC LIMIT 100")
+    suspend fun getAllFreeAiJobsOnce(): List<FreeAiJobEntity>
+
+    @Query("SELECT * FROM free_ai_jobs WHERE status IN ('QUEUED', 'FAILED_RETRYABLE', 'POLLING') ORDER BY createdAt ASC")
+    suspend fun getPendingFreeAiJobsOnce(): List<FreeAiJobEntity>
+
+    @Query("SELECT * FROM free_ai_jobs WHERE id = :jobId LIMIT 1")
+    suspend fun getFreeAiJobById(jobId: Long): FreeAiJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFreeAiJob(job: FreeAiJobEntity): Long
+
+    @Update
+    suspend fun updateFreeAiJob(job: FreeAiJobEntity)
+
+    @Query("SELECT * FROM free_ai_model_cache ORDER BY lastUsedAt DESC")
+    fun getAllModelCacheEntries(): Flow<List<FreeAiModelCacheEntity>>
+
+    @Query("SELECT * FROM free_ai_model_cache ORDER BY lastUsedAt ASC")
+    suspend fun getAllModelCacheEntriesOnce(): List<FreeAiModelCacheEntity>
+
+    @Query("SELECT * FROM free_ai_model_cache WHERE artifactKey = :artifactKey LIMIT 1")
+    suspend fun getModelCacheEntryByKey(artifactKey: String): FreeAiModelCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertModelCacheEntry(entry: FreeAiModelCacheEntity): Long
+
+    @Delete
+    suspend fun deleteModelCacheEntry(entry: FreeAiModelCacheEntity)
 }
 
 

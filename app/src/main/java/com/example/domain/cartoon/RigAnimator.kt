@@ -160,15 +160,19 @@ object RigAnimator {
         } ?: 0.5f
         val targetY = (lead?.yNorm ?: 0.76f) - 0.16f
 
-        // Smooth push-in on reaction (last 28% of gag)
-        val zoom = if (gagProgress > 0.70f && gag.cameraReaction == CameraShot.PUSH_IN_REACTION) {
-            val t = ((gagProgress - 0.70f) / 0.20f).coerceIn(0f, 1f)
-            val eased = t * t * (3f - 2f * t)
-            1.0f + 0.38f * eased
-        } else if (gagProgress in 0.42f..0.70f && gag.cameraSetup != CameraShot.WIDE_ESTABLISHING) {
-            1.10f
-        } else {
-            1.0f
+        // 4-shot comedy cadence (cut/zoom every 1.5-3.7s):
+        // Wide Establishing (1.0x -> ~28% char height), Medium Action (1.48x -> ~41%),
+        // Notice/Impact Close-up #1 (2.05x -> ~57%), Reaction/Dizzy Close-up #2 (2.25x -> ~63%)
+        val zoom = when {
+            gagProgress < 0.28f -> 1.0f
+            gagProgress < 0.52f -> 1.48f
+            gagProgress < 0.72f -> 2.05f
+            gag.cameraReaction == CameraShot.PUSH_IN_REACTION || gag.cameraReaction == CameraShot.SHAKE_IMPACT -> {
+                val t = ((gagProgress - 0.72f) / 0.18f).coerceIn(0f, 1f)
+                val eased = t * t * (3f - 2f * t)
+                2.05f + 0.20f * eased
+            }
+            else -> 2.18f
         }
 
         // Camera impact shake during slapstick twist (0.56..0.72)
@@ -832,13 +836,50 @@ class LayeredCartoonCanvasDrawer {
         paint.style = Paint.Style.FILL
         when (prop.propType.lowercase()) {
             "banana_peel" -> {
-                paint.color = Color.rgb(245, 208, 66)
-                canvas.drawOval(RectF(px - u, py - u * 0.35f, px + u, py + u * 0.25f), paint)
-                canvas.drawOval(RectF(px - u, py - u * 0.35f, px + u, py + u * 0.25f), outlinePaint)
+                // Curved 3-petal yellow banana peel with dark stem & brown/black tips
+                val yellowMain = Color.rgb(248, 212, 54)
+                val yellowShade = Color.rgb(222, 178, 28)
+                val tipDark = Color.rgb(48, 30, 14)
+
+                val leftPetal = Path().apply {
+                    moveTo(px - u * 0.1f, py - u * 0.55f)
+                    quadTo(px - u * 0.75f, py - u * 0.2f, px - u * 1.15f, py + u * 0.28f)
+                    quadTo(px - u * 0.55f, py + u * 0.15f, px - u * 0.05f, py - u * 0.25f)
+                    close()
+                }
+                val rightPetal = Path().apply {
+                    moveTo(px + u * 0.1f, py - u * 0.55f)
+                    quadTo(px + u * 0.75f, py - u * 0.2f, px + u * 1.18f, py + u * 0.26f)
+                    quadTo(px + u * 0.55f, py + u * 0.16f, px + u * 0.05f, py - u * 0.25f)
+                    close()
+                }
+                val midPetal = Path().apply {
+                    moveTo(px - u * 0.14f, py - u * 0.45f)
+                    quadTo(px - u * 0.10f, py + u * 0.15f, px + u * 0.18f, py + u * 0.42f)
+                    quadTo(px + u * 0.34f, py + u * 0.10f, px + u * 0.14f, py - u * 0.45f)
+                    close()
+                }
+                paint.color = yellowShade
+                canvas.drawPath(midPetal, paint)
+                canvas.drawPath(midPetal, outlinePaint)
+                paint.color = yellowMain
+                canvas.drawPath(leftPetal, paint)
+                canvas.drawPath(leftPetal, outlinePaint)
+                canvas.drawPath(rightPetal, paint)
+                canvas.drawPath(rightPetal, outlinePaint)
+
+                // Dark stem & curled black peel tips
+                paint.color = tipDark
+                canvas.drawRoundRect(RectF(px - u * 0.14f, py - u * 0.76f, px + u * 0.14f, py - u * 0.45f), 4f, 4f, paint)
+                canvas.drawCircle(px - u * 1.12f, py + u * 0.25f, u * 0.11f, paint)
+                canvas.drawCircle(px + u * 1.15f, py + u * 0.23f, u * 0.11f, paint)
+                canvas.drawCircle(px + u * 0.18f, py + u * 0.40f, u * 0.10f, paint)
             }
             "puddle" -> {
                 paint.color = Color.rgb(112, 146, 168)
                 canvas.drawOval(RectF(px - u * 1.6f, py - u * 0.28f, px + u * 1.6f, py + u * 0.34f), paint)
+                paint.color = Color.rgb(178, 212, 232)
+                canvas.drawOval(RectF(px - u * 0.9f, py - u * 0.12f, px + u * 0.5f, py + u * 0.10f), paint)
             }
             "paint_bucket", "flower_pot" -> {
                 paint.color = if (prop.propType == "paint_bucket") Color.rgb(212, 92, 92) else Color.rgb(184, 114, 78)
@@ -864,7 +905,8 @@ class LayeredCartoonCanvasDrawer {
         pose: RigAnimator.SilentRigFramePose,
         scaleFactor: Float
     ) {
-        val baseUnit = minOf(w, h) * 0.135f * scaleFactor
+        // Height-proportional unit ensures >=25% frame height in wide shots (1.0x) and 55-70% in close-ups
+        val baseUnit = h * 0.135f * scaleFactor
         val cx = w * pose.xNorm
         val groundY = h * pose.yNorm
         val bodyY = groundY + pose.bobOffsetPx

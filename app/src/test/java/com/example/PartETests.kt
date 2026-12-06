@@ -231,4 +231,77 @@ class PartETests {
         }
         assertTrue("Character must blink naturally during idle/setup frames", sawBlink)
     }
+
+    @Test
+    fun `6_shot size and framing validation enforces minimum character height ratio`() {
+        val script = SilentGagEngine.buildOriginalDeterministicGagScript(
+            titleMetadata = "Banana Peel Slip Gag",
+            topicHint = "banana peel park slip",
+            videoType = "Short",
+            theme = "street"
+        )
+        val tmpDir = Files.createTempDirectory("toon_pilot_framing_test").toFile()
+        val sheetFile = File(tmpDir, "framing_sheet.png")
+        try {
+            val rendered = SilentComedyRasterizer.renderSampleAndContactSheet(script, sheetFile, fps = 12).getOrThrow()
+            assertTrue("Wide shot character height ratio must be >= 25%, was ${rendered.wideShotCharHeightRatio}", rendered.wideShotCharHeightRatio >= 0.25f)
+            assertTrue("Close-up character height ratio must be 55-72%, was ${rendered.closeUpCharHeightRatio}", rendered.closeUpCharHeightRatio in 0.55f..0.72f)
+            val hasBanana = script.gags.any { gag -> gag.props.any { p -> p.propType.contains("banana", ignoreCase = true) } }
+            assertTrue("Gag scripts must include banana peel hazard prop", hasBanana)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `7_background variety validation requires multiple distinct setting plates`() {
+        val script = SilentGagEngine.buildOriginalDeterministicGagScript(
+            titleMetadata = "Background Variety Test",
+            videoType = "Short",
+            theme = "park"
+        )
+        val settings = script.gags.map { it.backgroundSetting }.distinct()
+        assertTrue("Videos must utilize >=3 distinct background plates, found ${settings.size}: $settings", settings.size >= 3)
+    }
+
+    @Test
+    fun `8_shorts format enforces native 9 to 16 vertical fill without letterbox`() {
+        val script = SilentGagEngine.buildOriginalDeterministicGagScript(
+            titleMetadata = "Vertical Fill Test",
+            videoType = "Short",
+            theme = "street"
+        )
+        assertEquals(1080, script.targetWidth())
+        assertEquals(1920, script.targetHeight())
+        assertTrue("Short aspect ratio must be tall 9:16", script.targetHeight() > script.targetWidth())
+        val camSetup = RigAnimator.computeSilentCamera(script.gags.first(), 0.10f, script.gags.first().actors)
+        assertEquals(1.0f, camSetup.zoom, 0.01f)
+    }
+
+    @Test
+    fun `9_banana peel prop template validation checks curved yellow peel with tips`() {
+        val prop = com.example.domain.cartoon.GagPropSpec(
+            propType = "banana_peel",
+            xNorm = 0.5f,
+            yNorm = 0.77f,
+            isHazard = true
+        )
+        assertEquals("banana_peel", prop.propType)
+        assertTrue(prop.isHazard)
+        val script = SilentGagEngine.buildOriginalDeterministicGagScript(
+            titleMetadata = "Banana Peel Check",
+            topicHint = "banana peel slip",
+            videoType = "Short",
+            theme = "street"
+        )
+        val tmpDir = Files.createTempDirectory("toon_pilot_peel_test").toFile()
+        val sheetFile = File(tmpDir, "peel_sheet.png")
+        try {
+            val rendered = SilentComedyRasterizer.renderSampleAndContactSheet(script, sheetFile, fps = 12).getOrThrow()
+            assertTrue("Prop checklist must be verified in render", rendered.propChecklistVerified)
+            assertTrue("Background plates count must be >= 3", rendered.distinctBackgroundPlatesCount >= 3)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

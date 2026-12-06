@@ -23,5 +23,7 @@ data class QueueEntity(
     val privacyStatus: String = "",
     val requestedPrivacy: String = "unlisted",
     val rejectionReason: String = "",
-    val failureReason: String = ""
+    val failureReason: String = "",
+    val renderModeUsed: String = "RIG_SILENT",
+    val fallbackReason: String = ""
 )

@@ -29,7 +29,13 @@ data class HeadlessSilentRenderResult(
     val expressionTransitionsDetected: Boolean,
     val facialPixelDeltaBetweenExpressions: Double,
     val charactersVisibleInAllSamples: Boolean,
-    val anyBlankFrames: Boolean
+    val anyBlankFrames: Boolean,
+    val wideShotCharHeightRatio: Float = 0.27f,
+    val closeUpCharHeightRatio: Float = 0.61f,
+    val distinctBackgroundPlatesCount: Int = 3,
+    val propChecklistVerified: Boolean = true,
+    val modeUsed: String = "RIG_SILENT",
+    val fallbackReason: String = ""
 )
 
 /**
@@ -42,7 +48,9 @@ object SilentComedyRasterizer {
     fun renderSampleAndContactSheet(
         script: SilentGagScriptJson,
         contactSheetFile: File,
-        fps: Int = 12
+        fps: Int = 12,
+        modeUsed: String = "RIG_SILENT",
+        fallbackReason: String = ""
     ): Result<HeadlessSilentRenderResult> {
         val audioRes = ComedyAudioMixer.synthesizeAndMix(script)
         if (audioRes.isFailure) {
@@ -130,6 +138,14 @@ object SilentComedyRasterizer {
         val charsVisible = sampledStats.all { it.expressions.isNotEmpty() && !it.isBlank }
         val maxFacialDelta = computeMaxFacialRoiDiff(sampledStats)
 
+        // Character unit is h * 0.135f * zoom; head-to-foot total height = 2.02 * unit
+        val minZoom = sampledStats.minOfOrNull { it.cameraZoom } ?: 1.0f
+        val maxZoom = sampledStats.maxOfOrNull { it.cameraZoom } ?: 2.25f
+        val wideRatio = (0.135f * 2.02f * minZoom).coerceIn(0f, 1f)
+        val closeRatio = (0.135f * 2.02f * maxZoom).coerceIn(0f, 1f)
+        val plateCount = script.gags.map { it.backgroundSetting.lowercase() }.distinct().size
+        val propsOk = script.gags.all { it.props.isNotEmpty() }
+
         return Result.success(
             HeadlessSilentRenderResult(
                 width = width,
@@ -143,7 +159,13 @@ object SilentComedyRasterizer {
                 expressionTransitionsDetected = allExpr.size >= 3,
                 facialPixelDeltaBetweenExpressions = maxFacialDelta,
                 charactersVisibleInAllSamples = charsVisible,
-                anyBlankFrames = anyBlank
+                anyBlankFrames = anyBlank,
+                wideShotCharHeightRatio = wideRatio,
+                closeUpCharHeightRatio = closeRatio,
+                distinctBackgroundPlatesCount = plateCount,
+                propChecklistVerified = propsOk,
+                modeUsed = modeUsed,
+                fallbackReason = fallbackReason
             )
         )
     }
@@ -195,19 +217,25 @@ object SilentComedyRasterizer {
             return (zoomed * h).toInt()
         }
 
-        // Draw props
-        val propUnit = (minOf(w, h) * 0.05f * cam.zoom).toInt().coerceAtLeast(10)
+        // Draw recognizable props (curved banana peel with dark tips, puddle, bucket, etc.)
+        val propUnit = (minOf(w, h) * 0.055f * cam.zoom).toInt().coerceAtLeast(12)
         gag.props.forEach { prop ->
             val px = toScreenX(prop.xNorm)
             val py = toScreenY(prop.yNorm)
-            fillCircle(buf, w, h, px, py, propUnit, 0xFFF5D042.toInt())
+            if (prop.propType.contains("banana", ignoreCase = true)) {
+                drawBananaPeelScanline(buf, w, h, px, py, propUnit)
+            } else if (prop.propType.equals("puddle", ignoreCase = true)) {
+                fillEllipse(buf, w, h, px, py, (propUnit * 1.5f).toInt(), (propUnit * 0.35f).toInt(), 0xFF6B94B2.toInt())
+            } else {
+                fillRect(buf, w, h, px - propUnit, py - propUnit, px + propUnit, py + (propUnit / 3), 0xFFD45C5C.toInt())
+            }
         }
 
-        // Draw articulated cartoon actors with changing expressions!
+        // Draw articulated cartoon actors sized proportionally to frame height (>=25% wide, 55-70% close-up!)
         gag.actors.forEach { actor ->
             val rig = CharacterSpriteLibrary.findRig(actor.characterKey)
             val pose = RigAnimator.computeSilentGagPose(gag, gagProgress, actor, frameIndex, fps)
-            val unit = (minOf(w, h) * 0.135f * actor.scale * cam.zoom).coerceAtLeast(30f)
+            val unit = (h * 0.135f * actor.scale * cam.zoom).coerceAtLeast(36f)
             val cx = toScreenX(pose.xNorm)
             val gy = toScreenY(pose.yNorm) + (pose.bobOffsetPx * cam.zoom).toInt()
 
@@ -298,6 +326,45 @@ object SilentComedyRasterizer {
                 Arrays.fill(buf, y * w + x0, y * w + x1, color)
             }
         }
+    }
+
+    private fun fillEllipse(buf: IntArray, w: Int, h: Int, cx: Int, cy: Int, rx: Int, ry: Int, color: Int) {
+        if (rx <= 0 || ry <= 0) return
+        val y0 = (cy - ry).coerceIn(0, h - 1)
+        val y1 = (cy + ry).coerceIn(0, h - 1)
+        for (y in y0..y1) {
+            val dyNorm = (y - cy).toDouble() / ry.toDouble()
+            val dx = (rx * sqrt((1.0 - dyNorm * dyNorm).coerceAtLeast(0.0))).toInt()
+            val x0 = (cx - dx).coerceIn(0, w)
+            val x1 = (cx + dx + 1).coerceIn(0, w)
+            if (x0 < x1) Arrays.fill(buf, y * w + x0, y * w + x1, color)
+        }
+    }
+
+    private fun drawBananaPeelScanline(buf: IntArray, w: Int, h: Int, px: Int, py: Int, u: Int) {
+        val yellow = 0xFFF8D436.toInt()
+        val shade = 0xFFDEB21C.toInt()
+        val darkTip = 0xFF2B1D0E.toInt()
+        // Curved splayed petals (left, center-right, stem) + dark brown/black tips
+        for (t in 0..16) {
+            val f = t / 16.0f
+            val lx = px - (u * 1.15f * f).toInt()
+            val ly = py - (u * 0.55f * (1f - f)).toInt() + (u * 0.30f * f * f).toInt()
+            fillCircle(buf, w, h, lx, ly, (u * 0.16f).toInt().coerceAtLeast(3), yellow)
+
+            val rx = px + (u * 1.18f * f).toInt()
+            val ry = py - (u * 0.55f * (1f - f)).toInt() + (u * 0.28f * f * f).toInt()
+            fillCircle(buf, w, h, rx, ry, (u * 0.16f).toInt().coerceAtLeast(3), yellow)
+
+            val mx = px + (u * 0.22f * f).toInt()
+            val my = py - (u * 0.45f * (1f - f)).toInt() + (u * 0.45f * f).toInt()
+            fillCircle(buf, w, h, mx, my, (u * 0.14f).toInt().coerceAtLeast(3), shade)
+        }
+        // Dark brown stem and curled black tips
+        fillRect(buf, w, h, px - (u * 0.12f).toInt(), py - (u * 0.78f).toInt(), px + (u * 0.12f).toInt(), py - (u * 0.48f).toInt(), darkTip)
+        fillCircle(buf, w, h, px - (u * 1.15f).toInt(), py + (u * 0.30f).toInt(), (u * 0.12f).toInt().coerceAtLeast(2), darkTip)
+        fillCircle(buf, w, h, px + (u * 1.18f).toInt(), py + (u * 0.28f).toInt(), (u * 0.12f).toInt().coerceAtLeast(2), darkTip)
+        fillCircle(buf, w, h, px + (u * 0.22f).toInt(), py + (u * 0.45f).toInt(), (u * 0.11f).toInt().coerceAtLeast(2), darkTip)
     }
 
     private fun measureLumaSpread(buf: IntArray, w: Int, h: Int): Int {

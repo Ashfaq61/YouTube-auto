@@ -512,12 +512,18 @@ object SilentGagEngine {
         val normalizedTheme = theme.trim().lowercase(Locale.ROOT).ifBlank { "street" }
 
         val seedOffset = (cleanTitle + topicHint).hashCode().and(0x7FFF)
+        val prefersBanana = cleanTitle.contains("banana", ignoreCase = true) || topicHint.contains("banana", ignoreCase = true)
+        val plateRotation = listOf(normalizedTheme, "park", "street", "home", "office").distinct()
         val gags = (0 until gagCount).map { idx ->
-            val archetype = GAG_POOL[(seedOffset + idx * 3) % GAG_POOL.size]
+            val archetype = if (idx == 0 && prefersBanana) {
+                GAG_POOL.first()
+            } else {
+                GAG_POOL[(seedOffset + idx * 3) % GAG_POOL.size]
+            }
             val gagDur = if (isLong) (7 + (idx % 5)) else 6 // 4 * 6s = 24s (strictly 20-30s Short target, each gag 6-15s)
             val hero = chars[idx % chars.size]
             val partner = chars[(idx + 1) % chars.size]
-            val setting = if (isLong) normalizedTheme else archetype.setting
+            val setting = if (idx < plateRotation.size) plateRotation[idx] else archetype.setting
 
             val actors = if (partner != hero) {
                 listOf(

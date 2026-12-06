@@ -5,6 +5,7 @@ import android.content.Context
 import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -13,12 +14,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.secure.*
 import com.example.domain.clips.SupoClipConfig
 import com.example.domain.clips.SupoClipRestClient
 import com.example.domain.clips.SupoClipResult
+import com.example.domain.freeai.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +75,19 @@ fun SettingsScreen(
     var revealSupoclipKey by remember { mutableStateOf(false) }
     var isTestingSupoclip by remember { mutableStateOf(false) }
     var supoclipTestResult by remember { mutableStateOf<String?>(null) }
+
+    // Zero Paid API / Free AI Engine Mode ($0.00 Guard)
+    var freeAiModeEnabled by remember { mutableStateOf(securePrefs.freeAiModeEnabled) }
+    var preferredImageModel by remember { mutableStateOf(securePrefs.preferredFreeImageModelId) }
+    var preferredVideoModel by remember { mutableStateOf(securePrefs.preferredFreeVideoModelId) }
+    var hfZeroGpuSpaceUrl by remember { mutableStateOf(securePrefs.hfZeroGpuSpaceUrl) }
+    var freeComfyUiUrl by remember { mutableStateOf(securePrefs.freeComfyUiUrl) }
+    var kaggleUsername by remember { mutableStateOf(securePrefs.kaggleUsername) }
+    var kaggleApiKey by remember { mutableStateOf(securePrefs.kaggleApiKey) }
+    var revealKaggleKey by remember { mutableStateOf(false) }
+    var colabBridgeUrl by remember { mutableStateOf(securePrefs.colabBridgeUrl) }
+    var isProbingFreeGpus by remember { mutableStateOf(false) }
+    var freeGpuProbeResults by remember { mutableStateOf<List<FreeQuotaStatus>>(emptyList()) }
 
     // Apply FLAG_SECURE when SettingsScreen is open and flagSecureEnabled is true
     DisposableEffect(flagSecureEnabled) {
@@ -489,6 +507,200 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (msg.startsWith("متصل")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
+                        }
+                    }
+                }
+            }
+
+            // 3C. Zero Paid API / Free AI Engine Mode ($0.00 Guard)
+            item {
+                Card(modifier = Modifier.fillMaxWidth().testTag("settings_free_ai_card")) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Zero Paid API / Free AI Engine ($0.00)", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Runway / Kling / Veo / Midjourney blocked. Open-weight models + free GPU adapters only.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = freeAiModeEnabled,
+                                onCheckedChange = {
+                                    freeAiModeEnabled = it
+                                    securePrefs.freeAiModeEnabled = it
+                                    if (it) securePrefs.freeAiSpendingLimitUsd = 0.0
+                                },
+                                modifier = Modifier.testTag("free_ai_mode_switch")
+                            )
+                        }
+
+                        Text(
+                            "Spending Cap: $${"%.2f".format(securePrefs.freeAiSpendingLimitUsd)} (Zero-Spend Protection Active)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        Text("Default Free Image Model:", style = MaterialTheme.typography.labelMedium)
+                        val imageModels = remember {
+                            FreeAiModelCatalog.catalog.filter { it.category == AiModelCategory.IMAGE_GENERATION }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(imageModels) { spec ->
+                                val shortName = spec.modelId.substringAfterLast('/')
+                                FilterChip(
+                                    selected = preferredImageModel == spec.modelId,
+                                    onClick = {
+                                        preferredImageModel = spec.modelId
+                                        securePrefs.preferredFreeImageModelId = spec.modelId
+                                    },
+                                    label = { Text("$shortName (${spec.licenseSpdx})") }
+                                )
+                            }
+                        }
+
+                        Text("Default Free Video / Animation Model:", style = MaterialTheme.typography.labelMedium)
+                        val videoModels = remember {
+                            FreeAiModelCatalog.catalog.filter { it.category == AiModelCategory.VIDEO_GENERATION }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(videoModels) { spec ->
+                                val shortName = spec.modelId.substringAfterLast('/')
+                                FilterChip(
+                                    selected = preferredVideoModel == spec.modelId,
+                                    onClick = {
+                                        preferredVideoModel = spec.modelId
+                                        securePrefs.preferredFreeVideoModelId = spec.modelId
+                                    },
+                                    label = { Text("$shortName (${spec.licenseSpdx})") }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = hfZeroGpuSpaceUrl,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").trim()
+                                hfZeroGpuSpaceUrl = clean
+                                securePrefs.hfZeroGpuSpaceUrl = clean
+                            },
+                            label = { Text("HF ZeroGPU Space URL (Gradio)") },
+                            placeholder = { Text("https://username-z-image-turbo.hf.space") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("hf_zerogpu_url_field")
+                        )
+
+                        OutlinedTextField(
+                            value = freeComfyUiUrl,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").trim()
+                                freeComfyUiUrl = clean
+                                securePrefs.freeComfyUiUrl = clean
+                            },
+                            label = { Text("Free / Self-Hosted ComfyUI URL") },
+                            placeholder = { Text("http://127.0.0.1:8188") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("free_comfyui_url_field")
+                        )
+
+                        OutlinedTextField(
+                            value = kaggleUsername,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").trim()
+                                kaggleUsername = clean
+                                securePrefs.kaggleUsername = clean
+                            },
+                            label = { Text("Kaggle Username (Optional Free 30h/wk GPU)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = if (revealKaggleKey) kaggleApiKey else SecurePrefs.maskKey(kaggleApiKey),
+                            onValueChange = { input ->
+                                if (revealKaggleKey || kaggleApiKey.isEmpty()) {
+                                    val clean = input.replace("\n", "").trim()
+                                    kaggleApiKey = clean
+                                    securePrefs.kaggleApiKey = clean
+                                }
+                            },
+                            label = { Text("Kaggle API Key") },
+                            readOnly = !revealKaggleKey && kaggleApiKey.isNotEmpty(),
+                            trailingIcon = {
+                                IconButton(onClick = { revealKaggleKey = !revealKaggleKey }) {
+                                    Icon(
+                                        if (revealKaggleKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Reveal Kaggle Key"
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = colabBridgeUrl,
+                            onValueChange = { input ->
+                                val clean = input.replace("\n", "").trim()
+                                colabBridgeUrl = clean
+                                securePrefs.colabBridgeUrl = clean
+                            },
+                            label = { Text("Google Colab Free T4 Tunnel URL (Optional)") },
+                            placeholder = { Text("https://xxxx.trycloudflare.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isProbingFreeGpus = true
+                                    val hfToken = securePrefs.getNextActiveKey(ApiProvider.HUGGINGFACE.id)?.key.orEmpty()
+                                    val cfg = FreeGpuEndpointConfig(
+                                        hfZeroGpuSpaceUrl = hfZeroGpuSpaceUrl,
+                                        hfToken = hfToken,
+                                        kaggleUsername = kaggleUsername,
+                                        kaggleApiKey = kaggleApiKey,
+                                        colabBridgeUrl = colabBridgeUrl,
+                                        freeComfyUiUrl = freeComfyUiUrl,
+                                        spendingLimitUsd = securePrefs.freeAiSpendingLimitUsd,
+                                        freeAiModeEnabled = freeAiModeEnabled
+                                    )
+                                    val adapters = listOf(
+                                        FreeComfyUiAdapter(),
+                                        HfZeroGpuAdapter(),
+                                        KaggleNotebookAdapter(),
+                                        GoogleColabAdapter()
+                                    )
+                                    freeGpuProbeResults = withContext(Dispatchers.IO) {
+                                        adapters.map { it.probeAvailability(cfg) }
+                                    }
+                                    isProbingFreeGpus = false
+                                }
+                            },
+                            enabled = !isProbingFreeGpus,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_probe_free_gpus_button")
+                        ) {
+                            if (isProbingFreeGpus) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text("Probe Free Compute ($0.00)")
+                        }
+
+                        if (freeGpuProbeResults.isNotEmpty()) {
+                            freeGpuProbeResults.forEach { st ->
+                                Text(
+                                    "• ${st.provider.displayName}: ${if (st.available) "READY (${st.hardwareLabel})" else st.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (st.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

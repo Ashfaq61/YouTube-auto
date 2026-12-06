@@ -38,9 +38,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AuditLogEntity::class,
         ClipJobEntity::class,
         ClipEntity::class,
-        InstinctEntity::class
+        InstinctEntity::class,
+        FreeAiJobEntity::class,
+        FreeAiModelCacheEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -554,6 +556,56 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `renderModeUsed` TEXT NOT NULL DEFAULT 'RIG_SILENT'")
+                db.execSQL("ALTER TABLE `queue` ADD COLUMN `fallbackReason` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `free_ai_jobs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `channelId` INTEGER NOT NULL,
+                        `queueJobId` INTEGER NOT NULL,
+                        `taskType` TEXT NOT NULL,
+                        `prompt` TEXT NOT NULL,
+                        `negativePrompt` TEXT NOT NULL,
+                        `characterKey` TEXT NOT NULL,
+                        `modelId` TEXT NOT NULL,
+                        `gpuProvider` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `modeUsed` TEXT NOT NULL,
+                        `fallbackReason` TEXT NOT NULL,
+                        `remoteJobId` TEXT NOT NULL,
+                        `outputAssetPath` TEXT NOT NULL,
+                        `estimatedCostUsd` REAL NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `maxRetries` INTEGER NOT NULL,
+                        `nextRetryAt` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `free_ai_model_cache` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `modelId` TEXT NOT NULL,
+                        `artifactKey` TEXT NOT NULL,
+                        `artifactType` TEXT NOT NULL,
+                        `localPath` TEXT NOT NULL,
+                        `sha256` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `licenseSpdx` TEXT NOT NULL,
+                        `lastUsedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -571,7 +623,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .build()
                 INSTANCE = instance

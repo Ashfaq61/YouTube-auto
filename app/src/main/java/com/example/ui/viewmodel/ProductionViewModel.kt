@@ -24,6 +24,15 @@ import com.example.domain.cartoon.SilentGagEngine
 import com.example.domain.cartoon.SilentGagScriptJson
 import com.example.domain.cartoon.UrduStoryEngine
 import com.example.domain.cartoon.UrduStoryJson
+import com.example.domain.freeai.AutonomousDispatchSummary
+import com.example.domain.freeai.AutonomousJobManager
+import com.example.domain.freeai.FreeAiModelCatalog
+import com.example.domain.freeai.FreeQuotaStatus
+import com.example.domain.freeai.HybridAiCartoonEngine
+import com.example.domain.freeai.HybridProductionPlan
+import com.example.domain.freeai.buildKaggleOrColabNotebookJson
+import com.example.data.local.FreeAiJobEntity
+import com.example.data.local.FreeAiModelCacheEntity
 import com.example.domain.pipeline.PipelineRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +52,11 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
     private val councilService = CouncilService(application)
     private val cartoonRenderer = CartoonRenderer(application)
     private val pipelineRunner = PipelineRunner(application, dao, securePrefs, quotaManager)
+    private val freeAiJobManager = AutonomousJobManager(
+        dao = dao,
+        securePrefs = securePrefs,
+        cacheRootDir = File(application.filesDir, "free_ai_cache")
+    )
 
     val channels: StateFlow<List<ChannelEntity>> = dao.getAllChannels().stateIn(
         scope = viewModelScope,
@@ -61,6 +75,38 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    val freeAiJobs: StateFlow<List<FreeAiJobEntity>> = dao.getAllFreeAiJobs().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val modelCacheEntries: StateFlow<List<FreeAiModelCacheEntity>> = dao.getAllModelCacheEntries().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val _hybridPlan = MutableStateFlow<HybridProductionPlan?>(null)
+    val hybridPlan: StateFlow<HybridProductionPlan?> = _hybridPlan.asStateFlow()
+
+    private val _gpuStatuses = MutableStateFlow<List<FreeQuotaStatus>>(emptyList())
+    val gpuStatuses: StateFlow<List<FreeQuotaStatus>> = _gpuStatuses.asStateFlow()
+
+    private val _lastDispatchSummary = MutableStateFlow<AutonomousDispatchSummary?>(null)
+    val lastDispatchSummary: StateFlow<AutonomousDispatchSummary?> = _lastDispatchSummary.asStateFlow()
+
+    private val _exportedNotebookPath = MutableStateFlow<String?>(null)
+    val exportedNotebookPath: StateFlow<String?> = _exportedNotebookPath.asStateFlow()
+
+    private val _modeUsedLabel = MutableStateFlow("RIG_SILENT")
+    val modeUsedLabel: StateFlow<String> = _modeUsedLabel.asStateFlow()
+
+    private val _fallbackReasonLabel = MutableStateFlow(
+        "No free GPU endpoint configured — Zero-Spend $0 guard using Local Rig Silent"
+    )
+    val fallbackReasonLabel: StateFlow<String> = _fallbackReasonLabel.asStateFlow()
 
     private val _isSilentComedyMode = MutableStateFlow(securePrefs.silentComedyDefaultEnabled)
     val isSilentComedyMode: StateFlow<Boolean> = _isSilentComedyMode.asStateFlow()
@@ -100,6 +146,77 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         seedDefaultCharactersAndLicenses()
+        probeFreeGpuProviders()
+    }
+
+    fun probeFreeGpuProviders() {
+        viewModelScope.launch {
+            try {
+                val statuses = freeAiJobManager.detectAllGpuProviders()
+                _gpuStatuses.value = statuses
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun exportFreeColabOrComfyNotebook(isKaggle: Boolean = false) {
+        viewModelScope.launch {
+            try {
+                val script = _silentGagScript.value
+                val leadPrompt = _hybridPlan.value?.shotPlans?.firstOrNull()?.prompt
+                    ?: "Hand-painted 2D cartoon illustration of funny banana peel street mishap, expressive big-head character, zero text"
+                val modelId = securePrefs.preferredFreeImageModelId
+                val notebook = buildKaggleOrColabNotebookJson(
+                    modelId = modelId,
+                    prompt = leadPrompt,
+                    negativePrompt = "text, watermark, blurry, deformed",
+                    width = script?.targetWidth() ?: 1080,
+                    height = script?.targetHeight() ?: 1920,
+                    seed = 2026L,
+                    isKaggle = isKaggle
+                )
+                val cachedNotebook = freeAiJobManager.cacheWorkflowOrNotebookArtifact(
+                    modelId = modelId,
+                    artifactKey = if (isKaggle) "kaggle_free_render_v1" else "colab_free_render_v1",
+                    artifactType = "NOTEBOOK_IPYNB",
+                    content = notebook,
+                    licenseSpdx = FreeAiModelCatalog.findModel(modelId)?.licenseSpdx ?: "Apache-2.0"
+                )
+                val workflowJson = FreeAiModelCatalog.buildComfyUiWorkflowJson(
+                    modelId = modelId,
+                    positivePrompt = leadPrompt,
+                    negativePrompt = "text, watermark, blurry, deformed",
+                    width = script?.targetWidth() ?: 1080,
+                    height = script?.targetHeight() ?: 1920,
+                    seed = 2026L
+                )
+                freeAiJobManager.cacheWorkflowOrNotebookArtifact(
+                    modelId = modelId,
+                    artifactKey = "comfyui_${modelId.substringAfterLast('/')}",
+                    artifactType = "WORKFLOW_JSON",
+                    content = workflowJson,
+                    licenseSpdx = FreeAiModelCatalog.findModel(modelId)?.licenseSpdx ?: "Apache-2.0"
+                )
+                _exportedNotebookPath.value = cachedNotebook.localPath
+                _statusMessage.value = "✅ Free GPU Notebook (.ipynb) & ComfyUI workflow JSON cached ($0.00): ${File(cachedNotebook.localPath).name}"
+            } catch (e: Exception) {
+                _statusMessage.value = "Notebook export error: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun retryPendingFreeAiJobs(channelId: Long = 1L) {
+        viewModelScope.launch {
+            try {
+                val recovered = freeAiJobManager.recoverStalledJobs()
+                val summary = freeAiJobManager.processPendingQueue(channelId = channelId.coerceAtLeast(1L))
+                _lastDispatchSummary.value = summary
+                _modeUsedLabel.value = summary.modeUsed
+                _fallbackReasonLabel.value = summary.fallbackReason
+                _statusMessage.value = "Free AI Queue: recovered=$recovered, dispatched=${summary.jobsSucceeded}, fallback=${summary.jobsFallback} (${summary.modeUsed})"
+            } catch (e: Exception) {
+                _statusMessage.value = "Free AI Queue retry failed: ${e.localizedMessage}"
+            }
+        }
     }
 
     private fun seedDefaultCharactersAndLicenses() {
@@ -222,19 +339,43 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
         _storyJson.value = null
         _rawStoryJsonText.value = SilentGagEngine.toJsonString(script)
 
+        val gpuAvailability = freeAiJobManager.detectAllGpuProviders()
+        _gpuStatuses.value = gpuAvailability
+        val plan = HybridAiCartoonEngine.buildPlan(
+            script = script,
+            preferredImageModelId = securePrefs.preferredFreeImageModelId,
+            preferredVideoModelId = securePrefs.preferredFreeVideoModelId,
+            gpuAvailability = gpuAvailability,
+            freeAiModeEnabled = securePrefs.freeAiModeEnabled
+        )
+        _hybridPlan.value = plan
+        _modeUsedLabel.value = plan.modeUsed
+        _fallbackReasonLabel.value = plan.fallbackReason
+
         val renderDir = File(getApplication<Application>().filesDir, "renders").apply { mkdirs() }
         val previewSheet = File(renderDir, "preview_contact_sheet_${System.currentTimeMillis()}.png")
 
         val headlessRes = withContext(Dispatchers.Default) {
-            SilentComedyRasterizer.renderSampleAndContactSheet(script, previewSheet, fps = 12)
+            SilentComedyRasterizer.renderSampleAndContactSheet(
+                script = script,
+                contactSheetFile = previewSheet,
+                fps = 12,
+                modeUsed = plan.modeUsed,
+                fallbackReason = plan.fallbackReason
+            )
         }
         if (headlessRes.isSuccess) {
             val rendered = headlessRes.getOrThrow()
             _contactSheetFile.value = rendered.contactSheetPng
             val gate = CartoonQualityGate.evaluateSilentComedyHeadlessRender(script, rendered, pastStories)
             _qualityReport.value = gate
+            val modeNotice = if (plan.fallbackReason.isBlank()) {
+                "Mode: ${plan.modeUsed}"
+            } else {
+                "Mode: ${plan.modeUsed} (${plan.fallbackReason})"
+            }
             _statusMessage.value = if (gate.passed) {
-                "✅ Silent Gag Script (${script.gags.size} گگز، ${script.totalDurationSeconds()}s، ${rendered.width}x${rendered.height}) اور 4x3 Contact Sheet تیار! (Voice/Subtitles OFF)"
+                "✅ Silent Gag Script (${script.gags.size} گگز، ${script.totalDurationSeconds()}s، ${rendered.width}x${rendered.height}) اور 4x3 Contact Sheet تیار! $modeNotice"
             } else {
                 "⚠️ Quality Gate وارننگ: ${gate.blockingReasonsUrdu.joinToString(" | ")}"
             }
@@ -410,7 +551,7 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _isProducing.value = true
             _progressPercent.value = 5
-            _statusMessage.value = "Silent 2D Comedy MP4 (${script.targetWidth()}x${script.targetHeight()}) رینڈرنگ شروع ہو رہی ہے..."
+            _statusMessage.value = "Silent 2D Comedy MP4 (${script.targetWidth()}x${script.targetHeight()}) + Free AI Job Manager شروع ہو رہا ہے..."
             try {
                 val targetChannelId = if (channelId > 0L) channelId else channels.value.firstOrNull()?.id ?: 1L
                 val pastStories = try {
@@ -440,6 +581,24 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                         updatedAt = System.currentTimeMillis()
                     )
                 )
+
+                // Run AutonomousJobManager with $0.00 Zero-Spend protection and honest fallback tracking
+                val gpuStatuses = freeAiJobManager.detectAllGpuProviders()
+                _gpuStatuses.value = gpuStatuses
+                val plan = HybridAiCartoonEngine.buildPlan(
+                    script = script,
+                    preferredImageModelId = securePrefs.preferredFreeImageModelId,
+                    preferredVideoModelId = securePrefs.preferredFreeVideoModelId,
+                    gpuAvailability = gpuStatuses,
+                    freeAiModeEnabled = securePrefs.freeAiModeEnabled
+                )
+                _hybridPlan.value = plan
+                freeAiJobManager.enqueuePlanJobs(targetChannelId, placeholderJobId, plan)
+                val dispatchSummary = freeAiJobManager.processPendingQueue(channelId = targetChannelId)
+                _lastDispatchSummary.value = dispatchSummary
+                _modeUsedLabel.value = dispatchSummary.modeUsed
+                _fallbackReasonLabel.value = dispatchSummary.fallbackReason
+
                 val sheetFile = File(renderDir, "job_${placeholderJobId}_contact_sheet.png")
                 val finalMp4 = File(renderDir, "job_${placeholderJobId}.mp4")
 
@@ -449,7 +608,9 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                     outputMp4File = finalMp4,
                     contactSheetFile = sheetFile,
                     workDir = renderDir,
-                    fps = 15
+                    fps = 15,
+                    modeUsed = dispatchSummary.modeUsed,
+                    fallbackReason = dispatchSummary.fallbackReason
                 ) { pct, stageUrdu ->
                     _progressPercent.value = pct
                     _statusMessage.value = "$stageUrdu ($pct%)"
@@ -460,8 +621,13 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                 _qualityReport.value = result.qualityGate
 
                 val queueStatus = if (result.qualityGate.passed) "PENDING_APPROVAL" else "FAILED"
+                val modeDetail = if (result.fallbackReason.isBlank()) {
+                    "Mode: ${result.modeUsed}"
+                } else {
+                    "Mode: ${result.modeUsed} (${result.fallbackReason})"
+                }
                 val queueMsg = if (result.qualityGate.passed) {
-                    "منظوری کے منتظر: Silent Comedy MP4 (${result.width}x${result.height}, -18 LUFS Music + SFX) تیار ہے (Quality ${result.qualityGate.scoreOutOf100}/100)۔"
+                    "منظوری کے منتظر: Silent Comedy MP4 (${result.width}x${result.height}, -18 LUFS Music + SFX) تیار ہے • $modeDetail • Quality ${result.qualityGate.scoreOutOf100}/100"
                 } else {
                     "Quality Gate ناکام: ${result.qualityGate.blockingReasonsUrdu.joinToString(" | ")}"
                 }
@@ -473,6 +639,8 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                             status = queueStatus,
                             outputFilePath = result.mp4File.absolutePath,
                             errorMessage = queueMsg,
+                            renderModeUsed = result.modeUsed,
+                            fallbackReason = result.fallbackReason,
                             updatedAt = System.currentTimeMillis()
                         )
                     )
@@ -486,7 +654,7 @@ class ProductionViewModel(application: Application) : AndroidViewModel(applicati
                         action = if (result.qualityGate.passed) "SILENT_QUALITY_GATE_PASS" else "SILENT_QUALITY_GATE_BLOCKED",
                         targetRef = "job:$placeholderJobId",
                         policyDecision = if (result.qualityGate.passed) "REQUIRES_APPROVAL" else "BLOCKED",
-                        details = "Silent 2D Comedy ${result.width}x${result.height} (${result.totalFrames} frames) • Score ${result.qualityGate.scoreOutOf100}/100"
+                        details = "Silent 2D Comedy ${result.width}x${result.height} (${result.totalFrames} frames) • Mode=${result.modeUsed} • Score ${result.qualityGate.scoreOutOf100}/100"
                     )
                 )
 

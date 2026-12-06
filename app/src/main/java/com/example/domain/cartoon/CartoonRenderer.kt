@@ -32,7 +32,9 @@ data class SilentComedyRenderResult(
     val height: Int,
     val fps: Int,
     val audioSummary: MixedComedyAudioResult?,
-    val qualityGate: QualityGateReport
+    val qualityGate: QualityGateReport,
+    val modeUsed: String = "RIG_SILENT",
+    val fallbackReason: String = ""
 )
 
 /**
@@ -56,6 +58,8 @@ class CartoonRenderer(private val context: Context) {
         contactSheetFile: File,
         workDir: File,
         fps: Int = 15,
+        modeUsed: String = "RIG_SILENT",
+        fallbackReason: String = "",
         onProgress: suspend (percent: Int, stageUrdu: String) -> Unit = { _, _ -> }
     ): SilentComedyRenderResult = withContext(Dispatchers.IO) {
         workDir.mkdirs()
@@ -104,7 +108,13 @@ class CartoonRenderer(private val context: Context) {
         pcmFile.writeBytes(audioResult.pcm16Mono)
 
         onProgress(18, "پری ویو کانٹیکٹ شیٹ (PNG) تیار ہو رہی ہے...")
-        SilentComedyRasterizer.renderSampleAndContactSheet(script, contactSheetFile, fps = 12)
+        SilentComedyRasterizer.renderSampleAndContactSheet(
+            script = script,
+            contactSheetFile = contactSheetFile,
+            fps = 12,
+            modeUsed = modeUsed,
+            fallbackReason = fallbackReason
+        )
 
         val tempVideo = File(workDir, "vid_silent_${outputMp4File.name}")
         val tempAudio = File(workDir, "aud_silent_${outputMp4File.name}")
@@ -158,7 +168,9 @@ class CartoonRenderer(private val context: Context) {
             height = actualHeight,
             fps = fps,
             audioSummary = audioResult,
-            qualityGate = quality
+            qualityGate = quality,
+            modeUsed = modeUsed,
+            fallbackReason = fallbackReason
         )
     }
 

@@ -288,6 +288,77 @@ class SecurePrefs(context: Context) {
         } catch (_: Exception) {}
     }
 
+    // Zero Paid API / Free AI Engine Mode preferences ($0 default spending limit)
+    var freeAiModeEnabled: Boolean
+        get() = try { sharedPreferences.getBoolean("free_ai_mode_enabled", true) } catch (_: Exception) { true }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("free_ai_mode_enabled", value).apply() } catch (_: Exception) {}
+        }
+
+    var freeAiSpendingLimitUsd: Double
+        get() = try {
+            sharedPreferences.getString("free_ai_spending_limit_usd", "0.0")?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        } catch (_: Exception) { 0.0 }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_spending_limit_usd", value.coerceAtLeast(0.0).toString()).apply() } catch (_: Exception) {}
+        }
+
+    var preferredFreeImageModelId: String
+        get() = try {
+            sharedPreferences.getString("free_ai_image_model_id", "Tongyi-MAI/Z-Image-Turbo")?.trim().orEmpty().ifBlank { "Tongyi-MAI/Z-Image-Turbo" }
+        } catch (_: Exception) { "Tongyi-MAI/Z-Image-Turbo" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_image_model_id", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var preferredFreeVideoModelId: String
+        get() = try {
+            sharedPreferences.getString("free_ai_video_model_id", "Wan-AI/Wan2.2-TI2V-5B")?.trim().orEmpty().ifBlank { "Wan-AI/Wan2.2-TI2V-5B" }
+        } catch (_: Exception) { "Wan-AI/Wan2.2-TI2V-5B" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_video_model_id", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var hfZeroGpuSpaceUrl: String
+        get() = try {
+            sharedPreferences.getString("free_ai_hf_zerogpu_space_url", "")?.trim()?.trimEnd('/').orEmpty()
+        } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_hf_zerogpu_space_url", value.trim().trimEnd('/')).apply() } catch (_: Exception) {}
+        }
+
+    var freeComfyUiUrl: String
+        get() = try {
+            sharedPreferences.getString("free_ai_comfyui_url", "")?.trim()?.trimEnd('/').orEmpty()
+        } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_comfyui_url", value.trim().trimEnd('/')).apply() } catch (_: Exception) {}
+        }
+
+    var kaggleUsername: String
+        get() = try {
+            sharedPreferences.getString("free_ai_kaggle_username", "")?.trim().orEmpty()
+        } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_kaggle_username", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var kaggleApiKey: String
+        get() = try {
+            sharedPreferences.getString("free_ai_kaggle_api_key", "")?.trim().orEmpty()
+        } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_kaggle_api_key", value.trim()).apply() } catch (_: Exception) {}
+        }
+
+    var colabBridgeUrl: String
+        get() = try {
+            sharedPreferences.getString("free_ai_colab_bridge_url", "")?.trim()?.trimEnd('/').orEmpty()
+        } catch (_: Exception) { "" }
+        set(value) {
+            try { sharedPreferences.edit().putString("free_ai_colab_bridge_url", value.trim().trimEnd('/')).apply() } catch (_: Exception) {}
+        }
+
     fun setChannelOAuthToken(channelId: Long, token: String, expiryMillis: Long = 0L, scopes: String = "") {
         try {
             val clean = token.trim()
@@ -631,7 +702,8 @@ class SecurePrefs(context: Context) {
                 if ((k.startsWith("oauth_token_") ||
                         k.startsWith("oauth_refresh_token_") ||
                         k == "telegram_bot_token" ||
-                        k == "supoclip_api_key") && v is String && v.length > 6
+                        k == "supoclip_api_key" ||
+                        k == "free_ai_kaggle_api_key") && v is String && v.length > 6
                 ) {
                     result = result.replace(v, "••••REDACTED")
                 }

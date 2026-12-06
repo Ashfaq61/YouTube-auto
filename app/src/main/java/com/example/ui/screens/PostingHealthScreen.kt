@@ -593,6 +593,31 @@ private fun ApprovalJobCard(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Badge(
+                    containerColor = if (job.renderModeUsed == "FREE_AI_KEYFRAME") {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                    modifier = Modifier.testTag("approval_mode_badge_${job.id}")
+                ) {
+                    Text("Mode used: ${job.renderModeUsed.ifBlank { "RIG_SILENT" }}")
+                }
+            }
+            if (job.fallbackReason.isNotBlank()) {
+                Text(
+                    "Fallback reason: ${job.fallbackReason}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("approval_fallback_reason_${job.id}")
+                )
+            }
+
             if (job.outputFilePath.isNotBlank()) {
                 val f = File(job.outputFilePath)
                 val sizeMb = if (f.exists()) f.length() / (1024 * 1024) else 0

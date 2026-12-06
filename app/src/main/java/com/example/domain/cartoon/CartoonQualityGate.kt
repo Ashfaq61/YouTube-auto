@@ -269,16 +269,19 @@ object CartoonQualityGate {
         val resW = script.targetWidth()
         val resH = script.targetHeight()
         val resolutionSpecOk = (resW == 1080 && resH == 1920) || (resW == 1920 && resH == 1080)
-        val structurePassed = gagDurationsOk && totalSecOk && noDialogueOrSubs && resolutionSpecOk
+        val distinctPlates = script.gags.map { it.backgroundSetting.lowercase() }.distinct().size
+        val plateVarietyOk = if (script.gags.size >= 3) distinctPlates >= 3 else distinctPlates >= 1
+        val propChecklistOk = script.gags.all { it.props.isNotEmpty() }
+        val structurePassed = gagDurationsOk && totalSecOk && noDialogueOrSubs && resolutionSpecOk && plateVarietyOk && propChecklistOk
         checks.add(
             QualityCheckItem(
                 id = "silent_gag_structure",
-                labelUrdu = "1. سائلنٹ کامیڈی گیگ اسکرپٹ اور ریزولوشن",
+                labelUrdu = "1. سائلنٹ کامیڈی گیگ اسکرپٹ، بیک گراؤنڈ پلیٹس ($distinctPlates) اور ریزولوشن",
                 passed = structurePassed,
                 detailUrdu = if (structurePassed) {
-                    "${script.gags.size} گیگز (${script.totalDurationSeconds()}s، ${resW}x${resH}) — مکالمے/سب ٹائٹل بند۔"
+                    "${script.gags.size} گیگز (${script.totalDurationSeconds()}s، ${resW}x${resH}، $distinctPlates مختلف بیک گراؤنڈز، تمام پراپس موجود)۔"
                 } else {
-                    "اسکرپٹ ناکام: gags=${script.gags.size}, dur=${script.totalDurationSeconds()}s, silent=${script.silentMode}, noText=${!script.hasTextSentencesInBubbles()}, ${resW}x${resH}"
+                    "اسکرپٹ ناکام: gags=${script.gags.size}, plates=$distinctPlates, propsOk=$propChecklistOk, dur=${script.totalDurationSeconds()}s, silent=${script.silentMode}, ${resW}x${resH}"
                 }
             )
         )
@@ -367,19 +370,22 @@ object CartoonQualityGate {
             )
         )
 
+        val framingOk = renderRes.wideShotCharHeightRatio >= 0.25f &&
+            renderRes.closeUpCharHeightRatio in 0.55f..0.72f
         val visualsOk = renderRes.charactersVisibleInAllSamples &&
             !renderRes.anyBlankFrames &&
             renderRes.expressionTransitionsDetected &&
-            renderRes.facialPixelDeltaBetweenExpressions > 1.0
+            renderRes.facialPixelDeltaBetweenExpressions > 1.0 &&
+            framingOk
         checks.add(
             QualityCheckItem(
                 id = "visual_frames_and_expressions",
-                labelUrdu = "6. کردار، چہرے کے تاثرات اور نان بلینک فریمز",
+                labelUrdu = "6. کردار، شاٹ سائز (Wide>=25%/CU 55-70%) اور چہرے کے تاثرات",
                 passed = visualsOk,
                 detailUrdu = if (visualsOk) {
-                    "تمام ${renderRes.sampledStats.size} فریمز روشن، کردار واضح، چہرے کے تاثرات میں حقیقی تبدیلی (Δ=${"%.1f".format(renderRes.facialPixelDeltaBetweenExpressions)})۔"
+                    "تمام ${renderRes.sampledStats.size} فریمز روشن، Wide=${(renderRes.wideShotCharHeightRatio * 100).toInt()}%, Close-up=${(renderRes.closeUpCharHeightRatio * 100).toInt()}%, Δ=${"%.1f".format(renderRes.facialPixelDeltaBetweenExpressions)}۔"
                 } else {
-                    "بصری ناکامی: visible=${renderRes.charactersVisibleInAllSamples}, blank=${renderRes.anyBlankFrames}, exprChanged=${renderRes.expressionTransitionsDetected}, Δ=${renderRes.facialPixelDeltaBetweenExpressions}"
+                    "بصری/فریمنگ ناکامی: visible=${renderRes.charactersVisibleInAllSamples}, wide=${renderRes.wideShotCharHeightRatio}, close=${renderRes.closeUpCharHeightRatio}, exprChanged=${renderRes.expressionTransitionsDetected}, Δ=${renderRes.facialPixelDeltaBetweenExpressions}"
                 }
             )
         )

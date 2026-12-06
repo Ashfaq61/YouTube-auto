@@ -41,6 +41,14 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
     val isProducing by viewModel.isProducing.collectAsState()
     val progressPct by viewModel.progressPercent.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+    val hybridPlan by viewModel.hybridPlan.collectAsState()
+    val gpuStatuses by viewModel.gpuStatuses.collectAsState()
+    val freeAiJobs by viewModel.freeAiJobs.collectAsState()
+    val modelCacheEntries by viewModel.modelCacheEntries.collectAsState()
+    val lastDispatchSummary by viewModel.lastDispatchSummary.collectAsState()
+    val exportedNotebookPath by viewModel.exportedNotebookPath.collectAsState()
+    val modeUsedLabel by viewModel.modeUsedLabel.collectAsState()
+    val fallbackReasonLabel by viewModel.fallbackReasonLabel.collectAsState()
 
     var titleInput by remember(isSilentMode) {
         mutableStateOf(if (isSilentMode) "Funny Banana Peel Street Mishap" else "سچائی کی جیت")
@@ -142,6 +150,141 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // 0B. Zero Paid API / Hybrid Free AI Engine ($0.00 Guard) + Mode Used Card
+            item {
+                val activeMode = silentRenderResult?.modeUsed ?: hybridPlan?.modeUsed ?: modeUsedLabel
+                val activeReason = silentRenderResult?.fallbackReason
+                    ?: hybridPlan?.fallbackReason
+                    ?: fallbackReasonLabel
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("hybrid_free_ai_card"),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (activeMode == "FREE_AI_KEYFRAME") {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Hybrid Free AI Engine ($0.00 Guard)", style = MaterialTheme.typography.titleSmall)
+                            Badge(
+                                containerColor = if (activeMode == "FREE_AI_KEYFRAME") {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                },
+                                modifier = Modifier.testTag("mode_used_badge")
+                            ) {
+                                Text("Mode used: $activeMode")
+                            }
+                        }
+
+                        if (activeReason.isNotBlank()) {
+                            Text(
+                                "Fallback reason: $activeReason",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("fallback_reason_text")
+                            )
+                        }
+
+                        val imgModel = hybridPlan?.imageModelId ?: "Tongyi-MAI/Z-Image-Turbo"
+                        val vidModel = hybridPlan?.videoModelId ?: "Wan-AI/Wan2.2-TI2V-5B"
+                        Text(
+                            "Image: $imgModel • Video: $vidModel • Spend Cap: $0.00",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        hybridPlan?.let { plan ->
+                            Text(
+                                "Artist Plan: ${plan.characterSheets.size} Character Sheets (Front/Side/3-4 + 9 expr) • ${plan.backgroundPlates.size} Painterly Plates • ${plan.shotPlans.size} Camera Shots",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+
+                        if (gpuStatuses.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(gpuStatuses) { gpu ->
+                                    AssistChip(
+                                        onClick = {},
+                                        label = {
+                                            val stateStr = when {
+                                                gpu.available -> "READY"
+                                                gpu.quotaExhausted -> "QUOTA_429"
+                                                else -> "OFFLINE"
+                                            }
+                                            Text("${gpu.provider.id}: $stateStr")
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            "Free AI Queue: ${freeAiJobs.size} jobs • Cache: ${modelCacheEntries.size} workflows/notebooks" +
+                                (lastDispatchSummary?.let { " • Last: ${it.jobsSucceeded} AI / ${it.jobsFallback} Fallback" } ?: ""),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+
+                        exportedNotebookPath?.let { path ->
+                            Text(
+                                "Saved Notebook: $path",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.probeFreeGpuProviders() },
+                                    modifier = Modifier.testTag("probe_free_gpus_button")
+                                ) {
+                                    Icon(Icons.Default.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Probe Free GPUs ($0)")
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.exportFreeColabOrComfyNotebook(isKaggle = false) },
+                                    modifier = Modifier.testTag("export_colab_notebook_button")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Export Colab .ipynb")
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.exportFreeColabOrComfyNotebook(isKaggle = true) },
+                                    modifier = Modifier.testTag("export_kaggle_notebook_button")
+                                ) {
+                                    Text("Export Kaggle .ipynb")
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = { viewModel.retryPendingFreeAiJobs(selectedChannelId) },
+                                    modifier = Modifier.testTag("retry_free_ai_queue_button")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Retry Free Queue")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -392,6 +535,7 @@ fun ProductionScreen(viewModel: ProductionViewModel) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("تیار Silent Comedy MP4 (${res.width}x${res.height} @ ${res.fps}fps)", style = MaterialTheme.typography.titleMedium)
+                            Text("Mode used: ${res.modeUsed}" + if (res.fallbackReason.isNotBlank()) " • Fallback: ${res.fallbackReason}" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             Text("فائل: ${res.mp4File.name} (${res.mp4File.length() / 1024} KB • ${res.durationMs / 1000.0}s)", style = MaterialTheme.typography.bodySmall)
                             res.audioSummary?.let { aud ->
                                 Text(
