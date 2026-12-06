@@ -231,6 +231,12 @@ class SecurePrefs(context: Context) {
             } catch (_: Exception) {}
         }
 
+    var autoPostApprovedTemplates: Boolean
+        get() = try { sharedPreferences.getBoolean("auto_post_approved_templates", false) } catch (_: Exception) { false }
+        set(value) {
+            try { sharedPreferences.edit().putBoolean("auto_post_approved_templates", value).apply() } catch (_: Exception) {}
+        }
+
     fun setChannelOAuthToken(channelId: Long, token: String, expiryMillis: Long = 0L, scopes: String = "") {
         try {
             val clean = token.trim()
@@ -240,6 +246,7 @@ class SecurePrefs(context: Context) {
             if (scopes.isNotBlank()) {
                 editor.putString("oauth_scopes_$channelId", scopes.trim())
             }
+            editor.putBoolean("oauth_relogin_needed_$channelId", false)
             editor.apply()
         } catch (_: Exception) {}
     }
@@ -249,6 +256,63 @@ class SecurePrefs(context: Context) {
             sharedPreferences.getString("oauth_token_$channelId", "")?.trim().orEmpty()
         } catch (_: Exception) {
             ""
+        }
+    }
+
+    fun setChannelOAuthAccount(channelId: Long, email: String, displayName: String = "") {
+        try {
+            sharedPreferences.edit()
+                .putString("oauth_account_email_$channelId", email.trim())
+                .putString("oauth_account_name_$channelId", displayName.trim())
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun getChannelOAuthEmail(channelId: Long): String {
+        return try {
+            sharedPreferences.getString("oauth_account_email_$channelId", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun getChannelOAuthDisplayName(channelId: Long): String {
+        return try {
+            sharedPreferences.getString("oauth_account_name_$channelId", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun setChannelRefreshToken(channelId: Long, refreshToken: String) {
+        try {
+            sharedPreferences.edit()
+                .putString("oauth_refresh_token_$channelId", refreshToken.trim())
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun getChannelRefreshToken(channelId: Long): String {
+        return try {
+            sharedPreferences.getString("oauth_refresh_token_$channelId", "")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun setChannelReLoginRequired(channelId: Long, required: Boolean) {
+        try {
+            sharedPreferences.edit()
+                .putBoolean("oauth_relogin_needed_$channelId", required)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun isChannelReLoginRequired(channelId: Long): Boolean {
+        return try {
+            sharedPreferences.getBoolean("oauth_relogin_needed_$channelId", false)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -280,6 +344,10 @@ class SecurePrefs(context: Context) {
                 .remove("oauth_token_$channelId")
                 .remove("oauth_expiry_$channelId")
                 .remove("oauth_scopes_$channelId")
+                .remove("oauth_refresh_token_$channelId")
+                .remove("oauth_account_email_$channelId")
+                .remove("oauth_account_name_$channelId")
+                .remove("oauth_relogin_needed_$channelId")
                 .apply()
         } catch (_: Exception) {}
     }
@@ -509,7 +577,7 @@ class SecurePrefs(context: Context) {
                 }
             }
             sharedPreferences.all.forEach { (k, v) ->
-                if ((k.startsWith("oauth_token_") || k == "telegram_bot_token") && v is String && v.length > 6) {
+                if ((k.startsWith("oauth_token_") || k.startsWith("oauth_refresh_token_") || k == "telegram_bot_token") && v is String && v.length > 6) {
                     result = result.replace(v, "••••REDACTED")
                 }
             }
@@ -530,7 +598,7 @@ class SecurePrefs(context: Context) {
 
         fun redactRegexSecrets(input: String): String {
             return input
-                .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "AIza••••REDACTED")
+                .replace(Regex("AIza[0-9A-Za-z_-]{16,}"), "AIza••••REDACTED")
                 .replace(Regex("ya29\\.[0-9A-Za-z._-]{12,}"), "ya29.••••REDACTED")
                 .replace(Regex("1//[0-9A-Za-z._-]{12,}"), "1//••••REDACTED")
                 .replace(Regex("sk-[0-9A-Za-z_-]{16,}"), "sk-••••REDACTED")

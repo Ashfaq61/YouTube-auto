@@ -80,11 +80,11 @@ object FeatureTruthAudit {
             whatIsMissingUrdu = "کچھ نہیں۔"
         ),
         FeatureTruthItem(
-            featureName = "Google Sign-In & Per-Channel OAuth Scopes",
+            featureName = "One-Tap Google Sign-In & Posting Health (Part A)",
             status = FeatureTruthStatus.REAL,
-            filePaths = "ui/screens/ChannelsScreen.kt, ui/screens/PreflightScreen.kt, data/secure/KeyHealthTester.kt, data/secure/SecurePrefs.kt",
-            whatWorksUrdu = "CredentialManager Google Sign-In، Web Client ID ویلیڈیشن، ہر چینل کے لیے علیحدہ Auth اسٹیٹس/Scopes معائنہ (oauth2/tokeninfo)، Re-Login اور Encrypted ٹوکن مینجمنٹ موجود ہے۔",
-            whatIsMissingUrdu = "کلائنٹ ایپ میں بیک گراؤنڈ refresh_token کے لیے اپنا OAuth سرور یا صارف کا تازہ OAuth Access Token درج کرنا درکار ہوتا ہے۔"
+            filePaths = "domain/auth/ChannelAuthManager.kt, ui/screens/PostingHealthScreen.kt, ui/screens/ChannelsScreen.kt, data/scheduler/UploadManager.kt, domain/pipeline/PipelineRunner.kt",
+            whatWorksUrdu = "AuthorizationClient + CredentialManager سے بغیر ٹوکن کاپی پیسٹ کے ون-ٹیپ لاگ اِن، youtube.upload و youtube.readonly، سائلنٹ ریفریش، ری-لاگ اِن الرٹس، ریزومیبل اپلوڈ، 1600 کوٹہ ٹریکنگ، پرائیویٹ لاک کا سرخ انتباہ، Approval Queue اور فال بیک موڈ (YouTube Studio) فعال ہے۔",
+            whatIsMissingUrdu = "اگر یوٹیوب پروجیکٹ آڈٹ مکمل نہ ہو تو ویڈیو خودکار Private رہتی ہے، جس کے لیے فال بیک موڈ شامل کیا گیا ہے۔"
         ),
         FeatureTruthItem(
             featureName = "Variety & Compliance Engine",

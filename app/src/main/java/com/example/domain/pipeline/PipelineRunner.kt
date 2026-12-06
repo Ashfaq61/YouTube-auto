@@ -97,6 +97,7 @@ class PipelineRunner(
 ) {
     private val councilService = CouncilService(context)
     private val uploadManager = UploadManager(context, quotaManager, securePrefs)
+    private val channelAuthManager = com.example.domain.auth.ChannelAuthManager(context, dao, securePrefs)
 
     companion object {
         private const val NOTIFICATION_ID = 8042
@@ -346,17 +347,32 @@ class PipelineRunner(
                     }
 
                     PipelineSteps.UPLOAD -> {
+                        val autoPost = securePrefs.autoPostApprovedTemplates
                         val reviewMode = securePrefs.reviewMode
-                        if (!bypassDryRun && (reviewMode == SecurePrefs.REVIEW_DRY_RUN || reviewMode == SecurePrefs.REVIEW_SEMI_AUTO)) {
+
+                        // Requirement 8: Posting goes through approval queue by default unless auto-post approved templates is enabled
+                        if (!bypassDryRun && !autoPost && job.status != "APPROVED") {
                             stepOutcomeStatus = PipelineStepEntity.STATUS_SKIPPED
-                            providerUsed = "Review Guard ($reviewMode)"
-                            val skipReason = if (reviewMode == SecurePrefs.REVIEW_DRY_RUN) {
-                                "Dry-Run Mode فعال ہے — لوکل MP4 تیار ہے، اپلوڈ روکا گیا۔"
-                            } else {
-                                "Semi-Auto Mode — اپلوڈ کے لیے صارف کی منظوری درکار ہے۔"
-                            }
+                            providerUsed = "Approval Queue Guard"
+                            val skipReason = "منظوری کے منتظر: ویڈیو تیار ہے، پوسٹ کرنے کے لیے Posting Health یا Pipeline اسکرین میں منظوری دیں۔"
                             outputRef = skipReason
-                            // Mark remaining steps skipped and leave job PLANNED with clear note
+                            markStepDone(steps[i], stepOutcomeStatus, stepStart, providerUsed, outputRef, "")
+                            job = job.copy(
+                                status = "PENDING_APPROVAL",
+                                errorMessage = skipReason,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            dao.updateQueue(job)
+                            clearProgressNotification()
+                            showCompletionNotification(job.title, skipReason)
+                            return@withContext job
+                        }
+
+                        if (!bypassDryRun && reviewMode == SecurePrefs.REVIEW_DRY_RUN) {
+                            stepOutcomeStatus = PipelineStepEntity.STATUS_SKIPPED
+                            providerUsed = "Review Guard (Dry-Run)"
+                            val skipReason = "Dry-Run Mode فعال ہے — لوکل MP4 تیار ہے، اپلوڈ روکا گیا۔"
+                            outputRef = skipReason
                             markStepDone(steps[i], stepOutcomeStatus, stepStart, providerUsed, outputRef, "")
                             for (j in (i + 1) until steps.size) {
                                 val skipped = steps[j].copy(
@@ -379,14 +395,22 @@ class PipelineRunner(
                         if (!isInternetAvailable()) {
                             throw IllegalStateException("انٹرنیٹ دستیاب نہیں — YouTube اپلوڈ ممکن نہیں۔")
                         }
-                        val token = if (channel != null) {
-                            securePrefs.getChannelOAuthToken(channel.id).ifBlank { channel.accessToken.trim() }
+
+                        val tokenResult = channelAuthManager.getValidAccessToken(job.channelId)
+                        val token = if (tokenResult.isSuccess) {
+                            tokenResult.getOrThrow()
                         } else {
-                            securePrefs.getChannelOAuthToken(job.channelId)
+                            val directToken = if (channel != null) {
+                                securePrefs.getChannelOAuthToken(channel.id).ifBlank { channel.accessToken.trim() }
+                            } else {
+                                securePrefs.getChannelOAuthToken(job.channelId)
+                            }
+                            if (directToken.isBlank()) {
+                                throw IllegalStateException(tokenResult.exceptionOrNull()?.localizedMessage ?: "YouTube OAuth Access Token موجود نہیں — براہِ کرم Re-login دبائیں۔")
+                            }
+                            directToken
                         }
-                        if (token.isBlank()) {
-                            throw IllegalStateException("YouTube OAuth Access Token (youtube.upload scope) موجود نہیں۔")
-                        }
+
                         val videoFile = File(job.outputFilePath.ifBlank { mp4File.absolutePath })
                         val reqPrivacy = job.requestedPrivacy.ifBlank { "unlisted" }
                         val uploadRes = uploadManager.uploadVideoFile(
@@ -409,9 +433,25 @@ class PipelineRunner(
                                 onStepChanged(PipelineSteps.UPLOAD, "اپلوڈ $pct% (${sent / 1024}/${total / 1024} KB)")
                             }
                         )
+
+                        if (uploadRes.isLockedPrivate) {
+                            job = job.copy(
+                                videoId = uploadRes.videoId.orEmpty(),
+                                uploadStatus = "locked_private",
+                                privacyStatus = "private",
+                                status = "LOCKED_PRIVATE",
+                                errorMessage = uploadRes.warningUrdu,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            dao.updateQueue(job)
+                            showCompletionNotification(job.title, uploadRes.warningUrdu)
+                            throw IllegalStateException(uploadRes.warningUrdu)
+                        }
+
                         if (!uploadRes.success || uploadRes.videoId.isNullOrBlank()) {
                             throw IllegalStateException(uploadRes.message)
                         }
+
                         job = job.copy(
                             videoId = uploadRes.videoId,
                             uploadBytesSent = uploadRes.bytesSent,
@@ -421,7 +461,7 @@ class PipelineRunner(
                             updatedAt = System.currentTimeMillis()
                         )
                         dao.updateQueue(job)
-                        providerUsed = "YouTube Data API v3"
+                        providerUsed = "YouTube Data API v3 (Resumable)"
                         outputRef = "videoId=${uploadRes.videoId} (${uploadRes.bytesTotal / 1024} KB)"
                     }
 
@@ -469,11 +509,21 @@ class PipelineRunner(
                     }
 
                     PipelineSteps.LIVE -> {
-                        val privacyNote = if (job.requestedPrivacy.equals("public", true) && job.privacyStatus.equals("private", true)) {
-                            "LIVE (انتباہ: YouTube ne private rakha - API audit chahiye)"
-                        } else {
-                            "LIVE: https://youtu.be/${job.videoId} (${job.privacyStatus.ifBlank { job.requestedPrivacy }})"
+                        val requestedNonPrivate = !job.requestedPrivacy.equals("private", ignoreCase = true)
+                        val isLockedPrivate = requestedNonPrivate && job.privacyStatus.equals("private", ignoreCase = true)
+                        if (isLockedPrivate) {
+                            val warn = "🚨 یوٹیوب نے ویڈیو کو Private پر لاک کر دیا ہے (API Project Audit / Compliance درکار ہے) — کامیابی رپورٹ نہیں کی گئی۔"
+                            job = job.copy(
+                                status = "LOCKED_PRIVATE",
+                                errorMessage = warn,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            dao.updateQueue(job)
+                            showCompletionNotification(job.title, warn)
+                            throw IllegalStateException(warn)
                         }
+
+                        val privacyNote = "LIVE: https://youtu.be/${job.videoId} (${job.privacyStatus.ifBlank { job.requestedPrivacy }})"
                         job = job.copy(
                             status = "LIVE",
                             errorMessage = "",
@@ -943,6 +993,43 @@ class PipelineRunner(
         } catch (_: Exception) {
             false
         }
+    }
+
+    suspend fun approveJob(jobId: Long): QueueEntity? {
+        val job = dao.getQueueJobById(jobId) ?: return null
+        val updated = job.copy(
+            status = "APPROVED",
+            errorMessage = "منظور شدہ — اپلوڈ کے لیے تیار ہے۔",
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateQueue(updated)
+        logSafe("INFO", updated.channelId, "Job #${updated.id} approved by user for publishing.")
+        return updated
+    }
+
+    suspend fun rejectJob(jobId: Long, reason: String = "صارف نے مسترد کیا"): QueueEntity? {
+        val job = dao.getQueueJobById(jobId) ?: return null
+        val updated = job.copy(
+            status = "REJECTED",
+            rejectionReason = reason,
+            errorMessage = "مسترد: $reason",
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateQueue(updated)
+        logSafe("INFO", updated.channelId, "Job #${updated.id} rejected: $reason")
+        return updated
+    }
+
+    suspend fun markJobFallbackPosted(jobId: Long, note: String = "YouTube Studio / ایپ کے ذریعے پوسٹ کیا گیا"): QueueEntity? {
+        val job = dao.getQueueJobById(jobId) ?: return null
+        val updated = job.copy(
+            status = "FALLBACK_POSTED",
+            errorMessage = "فال بیک موڈ: $note",
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateQueue(updated)
+        logSafe("INFO", updated.channelId, "Job #${updated.id} marked as FALLBACK_POSTED: $note")
+        return updated
     }
 
     private suspend fun logSafe(level: String, channelId: Long, message: String) {

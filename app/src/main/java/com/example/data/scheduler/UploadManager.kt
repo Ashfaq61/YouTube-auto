@@ -19,9 +19,16 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 class UploadManager(
-    private val context: Context,
+    private val context: Context? = null,
     private val quotaManager: QuotaManager,
-    private val securePrefs: SecurePrefs = SecurePrefs(context)
+    private val securePrefs: SecurePrefs? = context?.let { SecurePrefs(it) },
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .build(),
+    private val uploadBaseUrl: String = "https://www.googleapis.com/upload/youtube/v3/videos",
+    private val redactor: (String) -> String = { securePrefs?.redactSecrets(it) ?: SecurePrefs.redactRegexSecrets(it) }
 ) {
     data class UploadResult(
         val success: Boolean,
@@ -31,7 +38,9 @@ class UploadManager(
         val privacyStatus: String = "",
         val sessionUrl: String = "",
         val bytesSent: Long = 0L,
-        val bytesTotal: Long = 0L
+        val bytesTotal: Long = 0L,
+        val isLockedPrivate: Boolean = false,
+        val warningUrdu: String = ""
     )
 
     data class ProcessingStatusResult(
@@ -41,14 +50,9 @@ class UploadManager(
         val processingStatus: String = "",
         val rejectionReason: String = "",
         val failureReason: String = "",
-        val message: String = ""
+        val message: String = "",
+        val isLockedPrivate: Boolean = false
     )
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
 
     /**
      * Kept for signature safety; strictly refuses fake/demo uploads when no verified MP4 + OAuth token is supplied.
@@ -74,6 +78,7 @@ class UploadManager(
         oauthAccessToken: String,
         privacyStatus: String = "unlisted",
         madeForKids: Boolean = true,
+        maxRetries: Int = 3,
         onSessionUrl: suspend (String) -> Unit = {},
         onProgress: suspend (bytesSent: Long, bytesTotal: Long) -> Unit = { _, _ -> }
     ): UploadResult = withContext(Dispatchers.IO) {
@@ -89,6 +94,12 @@ class UploadManager(
                 "Not connected: YouTube OAuth Access Token (youtube.upload) موجود نہیں۔"
             )
         }
+
+        // Strict security & policy rule: upload URLs must NEVER contain API keys
+        require(!uploadBaseUrl.contains("key=")) {
+            "YouTube API Key must never be used for video upload! Only OAuth Bearer token is permitted."
+        }
+
         if (!quotaManager.hasQuota(1600)) {
             return@withContext UploadResult(
                 false,
@@ -115,8 +126,9 @@ class UploadManager(
                 })
             }.toString()
 
+            val initUrl = "$uploadBaseUrl?uploadType=resumable&part=snippet,status"
             val initReq = Request.Builder()
-                .url("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")
+                .url(initUrl)
                 .addHeader("Authorization", "Bearer $token")
                 .addHeader("X-Upload-Content-Length", totalBytes.toString())
                 .addHeader("X-Upload-Content-Type", "video/mp4")
@@ -126,7 +138,7 @@ class UploadManager(
             val sessionUrl = client.newCall(initReq).execute().use { resp ->
                 val errBody = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    val safe = securePrefs.redactSecrets(errBody.take(300))
+                    val safe = redactor(errBody.take(300))
                     return@withContext UploadResult(
                         false,
                         null,
@@ -146,79 +158,205 @@ class UploadManager(
             onSessionUrl(sessionUrl)
             onProgress(0L, totalBytes)
 
-            var lastReported = 0L
-            val progressBody = object : RequestBody() {
-                override fun contentType(): MediaType = "video/mp4".toMediaType()
-                override fun contentLength(): Long = totalBytes
-                override fun writeTo(sink: BufferedSink) {
-                    file.source().use { source ->
-                        val buffer = okio.Buffer()
-                        var uploaded = 0L
-                        var read: Long
-                        while (source.read(buffer, 16_384L).also { read = it } != -1L) {
-                            sink.write(buffer, read)
-                            uploaded += read
-                            if (uploaded == totalBytes || uploaded - lastReported >= 65_536L) {
-                                lastReported = uploaded
-                                kotlinx.coroutines.runBlocking {
-                                    onProgress(uploaded, totalBytes)
+            // Resumable transfer with retry and exponential backoff
+            var bytesUploaded = 0L
+            var attempt = 0
+            var finalResponseJson: String? = null
+
+            while (attempt <= maxRetries && finalResponseJson == null) {
+                try {
+                    val currentOffset = bytesUploaded
+                    val remainingBytes = totalBytes - currentOffset
+                    var lastReported = currentOffset
+
+                    val body = object : RequestBody() {
+                        override fun contentType(): MediaType = "video/mp4".toMediaType()
+                        override fun contentLength(): Long = remainingBytes
+                        override fun writeTo(sink: BufferedSink) {
+                            file.source().use { rawSource ->
+                                val buffer = okio.Buffer()
+                                var skipped = 0L
+                                while (skipped < currentOffset) {
+                                    val toSkip = minOf(16_384L, currentOffset - skipped)
+                                    val read = rawSource.read(buffer, toSkip)
+                                    if (read == -1L) break
+                                    buffer.clear()
+                                    skipped += read
+                                }
+                                var sentSoFar = currentOffset
+                                var read: Long
+                                while (rawSource.read(buffer, 16_384L).also { read = it } != -1L) {
+                                    sink.write(buffer, read)
+                                    sentSoFar += read
+                                    if (sentSoFar == totalBytes || sentSoFar - lastReported >= 65_536L) {
+                                        lastReported = sentSoFar
+                                        bytesUploaded = sentSoFar
+                                        kotlinx.coroutines.runBlocking {
+                                            onProgress(sentSoFar, totalBytes)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    val putReq = Request.Builder()
+                        .url(sessionUrl)
+                        .addHeader("Content-Range", "bytes $currentOffset-${totalBytes - 1}/$totalBytes")
+                        .put(body)
+                        .build()
+
+                    client.newCall(putReq).execute().use { resp ->
+                        val code = resp.code
+                        val respBody = resp.body?.string().orEmpty()
+                        if (code in 200..299) {
+                            finalResponseJson = respBody
+                        } else if (code == 308) {
+                            // Resume Incomplete - query progress range
+                            val rangeHeader = resp.header("Range")
+                            if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=0-")) {
+                                val lastByte = rangeHeader.substringAfter("bytes=0-").toLongOrNull() ?: currentOffset
+                                bytesUploaded = lastByte + 1
+                            }
+                            attempt++
+                            if (attempt <= maxRetries) {
+                                kotlinx.coroutines.delay(1000L * (1L shl (attempt - 1)))
+                            }
+                        } else if (code in 500..599 || code == 429) {
+                            attempt++
+                            if (attempt <= maxRetries) {
+                                kotlinx.coroutines.delay(1000L * (1L shl (attempt - 1)))
+                                // Query resume offset before retrying
+                                val offset = queryUploadProgress(sessionUrl, totalBytes)
+                                if (offset >= 0L) {
+                                    bytesUploaded = offset
+                                }
+                            } else {
+                                val safe = redactor(respBody.take(300))
+                                return@withContext UploadResult(
+                                    success = false,
+                                    videoId = null,
+                                    message = "YouTube Upload ناکام بعد از ریٹرائز (HTTP $code): $safe",
+                                    sessionUrl = sessionUrl,
+                                    bytesSent = bytesUploaded,
+                                    bytesTotal = totalBytes
+                                )
+                            }
+                        } else {
+                            val safe = redactor(respBody.take(300))
+                            return@withContext UploadResult(
+                                success = false,
+                                videoId = null,
+                                message = "YouTube Upload مسترد (HTTP $code): $safe",
+                                sessionUrl = sessionUrl,
+                                bytesSent = bytesUploaded,
+                                bytesTotal = totalBytes
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    attempt++
+                    if (attempt <= maxRetries) {
+                        kotlinx.coroutines.delay(1000L * (1L shl (attempt - 1)))
+                        val offset = queryUploadProgress(sessionUrl, totalBytes)
+                        if (offset >= 0L) {
+                            bytesUploaded = offset
+                        }
+                    } else {
+                        val safe = redactor(e.localizedMessage ?: e.javaClass.simpleName)
+                        return@withContext UploadResult(
+                            success = false,
+                            videoId = null,
+                            message = "نیٹ ورک منقطع ہوا بعد از ریٹرائز: $safe",
+                            sessionUrl = sessionUrl,
+                            bytesSent = bytesUploaded,
+                            bytesTotal = totalBytes
+                        )
+                    }
                 }
             }
 
-            val putReq = Request.Builder()
-                .url(sessionUrl)
-                .put(progressBody)
-                .build()
+            if (finalResponseJson == null) {
+                return@withContext UploadResult(
+                    false,
+                    null,
+                    "اپلوڈ مکمل نہیں ہو سکا (ری ٹرائیز ختم)۔",
+                    sessionUrl = sessionUrl,
+                    bytesSent = bytesUploaded,
+                    bytesTotal = totalBytes
+                )
+            }
 
-            client.newCall(putReq).execute().use { resp ->
-                val rawBody = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val safe = securePrefs.redactSecrets(rawBody.take(300))
-                    return@withContext UploadResult(
-                        success = false,
-                        videoId = null,
-                        message = "YouTube Video Upload ناکام (HTTP ${resp.code}): $safe",
-                        sessionUrl = sessionUrl,
-                        bytesSent = lastReported,
-                        bytesTotal = totalBytes
-                    )
-                }
-
-                onProgress(totalBytes, totalBytes)
-                val obj = try { JSONObject(rawBody) } catch (_: Exception) { JSONObject() }
-                val videoId = obj.optString("id", "")
-                if (videoId.isBlank()) {
-                    return@withContext UploadResult(
-                        false,
-                        null,
-                        "اپلوڈ مکمل مگر YouTube نے videoId نہیں بھیجا۔",
-                        sessionUrl = sessionUrl,
-                        bytesSent = totalBytes,
-                        bytesTotal = totalBytes
-                    )
-                }
-                val statusObj = obj.optJSONObject("status")
-                val actualUploadStatus = statusObj?.optString("uploadStatus", "uploaded").orEmpty()
-                val actualPrivacy = statusObj?.optString("privacyStatus", cleanPrivacy).orEmpty()
-
-                UploadResult(
-                    success = true,
-                    videoId = videoId,
-                    message = "اپلوڈ مکمل! Video ID: $videoId ($actualPrivacy)",
-                    uploadStatus = actualUploadStatus,
-                    privacyStatus = actualPrivacy,
+            onProgress(totalBytes, totalBytes)
+            val obj = try { JSONObject(finalResponseJson!!) } catch (_: Exception) { JSONObject() }
+            val videoId = obj.optString("id", "")
+            if (videoId.isBlank()) {
+                return@withContext UploadResult(
+                    false,
+                    null,
+                    "اپلوڈ مکمل مگر YouTube نے videoId نہیں بھیجا۔",
                     sessionUrl = sessionUrl,
                     bytesSent = totalBytes,
                     bytesTotal = totalBytes
                 )
             }
+
+            val statusObj = obj.optJSONObject("status")
+            val actualUploadStatus = statusObj?.optString("uploadStatus", "uploaded").orEmpty()
+            val actualPrivacy = statusObj?.optString("privacyStatus", cleanPrivacy).orEmpty()
+
+            // Requirement 5: If YouTube locked the video to private, show red Urdu warning and do NOT report success
+            val isLockedPrivate = cleanPrivacy != "private" && actualPrivacy.equals("private", ignoreCase = true)
+            if (isLockedPrivate) {
+                val warn = "🚨 یوٹیوب نے ویڈیو کو خودکار Private پر لاک کر دیا ہے (API Project Audit / Compliance درکار ہے)۔"
+                return@withContext UploadResult(
+                    success = false, // DO NOT REPORT SUCCESS!
+                    videoId = videoId,
+                    message = warn,
+                    uploadStatus = actualUploadStatus,
+                    privacyStatus = actualPrivacy,
+                    sessionUrl = sessionUrl,
+                    bytesSent = totalBytes,
+                    bytesTotal = totalBytes,
+                    isLockedPrivate = true,
+                    warningUrdu = warn
+                )
+            }
+
+            UploadResult(
+                success = true,
+                videoId = videoId,
+                message = "اپلوڈ مکمل! Video ID: $videoId ($actualPrivacy)",
+                uploadStatus = actualUploadStatus,
+                privacyStatus = actualPrivacy,
+                sessionUrl = sessionUrl,
+                bytesSent = totalBytes,
+                bytesTotal = totalBytes,
+                isLockedPrivate = false
+            )
         } catch (e: Exception) {
-            val safe = securePrefs.redactSecrets(e.localizedMessage ?: e.javaClass.simpleName)
+            val safe = redactor(e.localizedMessage ?: e.javaClass.simpleName)
             UploadResult(false, null, "نیٹ ورک/اپلوڈ ایرر: $safe", bytesTotal = totalBytes)
+        }
+    }
+
+    private fun queryUploadProgress(sessionUrl: String, totalBytes: Long): Long {
+        return try {
+            val req = Request.Builder()
+                .url(sessionUrl)
+                .addHeader("Content-Range", "bytes */$totalBytes")
+                .put("".toRequestBody())
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val rangeHeader = resp.header("Range")
+                if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=0-")) {
+                    (rangeHeader.substringAfter("bytes=0-").toLongOrNull() ?: 0L) + 1L
+                } else {
+                    0L
+                }
+            }
+        } catch (_: Exception) {
+            -1L
         }
     }
 
@@ -255,7 +393,7 @@ class UploadManager(
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    val safe = securePrefs.redactSecrets(raw.take(250))
+                    val safe = redactor(raw.take(250))
                     return@use ProcessingStatusResult(
                         false,
                         message = "videos.list ناکام (HTTP ${resp.code}): $safe"
@@ -274,6 +412,7 @@ class UploadManager(
                 val failureReason = statusObj.optString("failureReason", "")
                 val processingStatus = procObj.optString("processingStatus", "")
 
+                val isLocked = privacyStatus.equals("private", ignoreCase = true)
                 ProcessingStatusResult(
                     success = true,
                     uploadStatus = uploadStatus,
@@ -281,13 +420,14 @@ class UploadManager(
                     processingStatus = processingStatus,
                     rejectionReason = rejectionReason,
                     failureReason = failureReason,
-                    message = "upload=$uploadStatus, privacy=$privacyStatus, processing=$processingStatus"
+                    message = "upload=$uploadStatus, privacy=$privacyStatus, processing=$processingStatus",
+                    isLockedPrivate = isLocked
                 )
             }
         } catch (e: Exception) {
             ProcessingStatusResult(
                 false,
-                message = securePrefs.redactSecrets(e.localizedMessage ?: e.javaClass.simpleName)
+                message = redactor(e.localizedMessage ?: e.javaClass.simpleName)
             )
         }
     }
