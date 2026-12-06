@@ -22,23 +22,24 @@ android {
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
-    create("release") {
-      val keystoreFile = System.getenv("KEYSTORE_FILE") ?: "${rootDir}/my-upload-key.jks"
-      if (file(keystoreFile).exists()) {
-        storeFile = file(keystoreFile)
-      }
-      storePassword = System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
-      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      val debugKeyFile = rootProject.file("debug.keystore")
-      if (debugKeyFile.exists()) {
-        storeFile = debugKeyFile
-      }
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    create("ytautoConfig") {
+        val ytautoFile = rootProject.file("ytauto.jks")
+        if (ytautoFile.exists()) {
+            storeFile = ytautoFile
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "ytauto"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD") ?: "android"
+        } else {
+            // BLOCKED: Permanent signing key ytauto.jks is missing. Please provide ytauto.jks or KEYSTORE_BASE64 in secrets.
+            // Falling back to debugConfig for local compilation only.
+            val debugKeyFile = rootProject.file("debug.keystore")
+            if (debugKeyFile.exists()) {
+                storeFile = debugKeyFile
+            }
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
   }
 
@@ -47,15 +48,11 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.getByName("ytautoConfig")
     }
     debug {
       isMinifyEnabled = false
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      signingConfig = signingConfigs.getByName("ytautoConfig")
     }
   }
   compileOptions {

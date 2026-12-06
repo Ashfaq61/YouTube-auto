@@ -1,0 +1,52 @@
+name: Android CI & Signing Verification
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Restore ytauto.jks from secrets
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/ytauto.jks
+            echo "ytauto.jks successfully restored from KEYSTORE_BASE64."
+          else
+            echo "WARNING: KEYSTORE_BASE64 secret is empty. ytauto.jks will not be present."
+          fi
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Assemble Release APK
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+
+      - name: Verify APK Signature & Fingerprints
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ -f "$APK_PATH" ]; then
+            echo "=== APK found, extracting signature fingerprints ==="
+            keytool -printcert -jarfile "$APK_PATH"
+          else
+            echo "Release APK not found at $APK_PATH"
+            exit 1
+          fi

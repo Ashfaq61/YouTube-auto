@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.Context
 import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,6 +95,60 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Storage Security Status & Safety Switches
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("App Signing Fingerprints (دستخطی فنگرپرنٹس)", style = MaterialTheme.typography.titleMedium)
+                        Text("Google Cloud Android OAuth client SHA-1 matching:", style = MaterialTheme.typography.bodySmall)
+
+                        val appSha1 = remember {
+                            try {
+                                val pm = context.packageManager
+                                val packageName = context.packageName
+                                val signatures = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                                    val psi = pm.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                                    psi.signingInfo?.apkContentsSigners ?: psi.signingInfo?.signingCertificateHistory
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    val psi = pm.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+                                    psi.signatures
+                                }
+                                val certBytes = signatures?.firstOrNull()?.toByteArray()
+                                if (certBytes != null) {
+                                    val md = java.security.MessageDigest.getInstance("SHA-1")
+                                    val sha1Hex = md.digest(certBytes).joinToString(":") { "%02X".format(it) }
+                                    val md256 = java.security.MessageDigest.getInstance("SHA-256")
+                                    val sha256Hex = md256.digest(certBytes).joinToString(":") { "%02X".format(it) }
+                                    "SHA-1: $sha1Hex\nSHA-256: $sha256Hex"
+                                } else {
+                                    "Signature not found via PackageManager"
+                                }
+                            } catch (e: Exception) {
+                                "Error reading signature: ${e.localizedMessage}"
+                            }
+                        }
+
+                        Text(
+                            text = appSha1,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        OutlinedButton(
+                            onClick = {
+                                val clip = android.content.ClipData.newPlainText("App Signing SHA-1", appSha1)
+                                clipboard?.setPrimaryClip(clip)
+                            }
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Copy Signatures (فنگرپرنٹ کاپی کریں)")
+                        }
+                    }
+                }
+            }
+
             item {
                 Card(
                     colors = CardDefaults.cardColors(
